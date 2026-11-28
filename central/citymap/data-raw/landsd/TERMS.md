@@ -113,6 +113,15 @@
 - CEDD 空间数据门户 `sdportal.cedd.gov.hk` 同样未放行。
 - CSDI 下载接口 `portal.csdi.gov.hk/csdi-webpage/download/common/...`（含数据规格 PDF）被 WAF 拦截（HTTP 403 “The request is blocked”），所以数据字典未能读取。
 
+- **R6 铺面招牌图层（第 10 节）用到的四个部门自己的条款页面，本环境都未放行，未能打开、未能核对：**
+  - 食物环境卫生署网站 `www.fehd.gov.hk`（牌照查询页与其使用条款；代理 403）；酒牌名册的元数据另列了「Liquor Licensing Board」（酒牌局）为联系方，它的网站同样未能打开；
+  - 香港金融管理局开放 API `api.hkma.gov.hk` 的 Terms of Use（代理 403）；
+  - 衞生署药物办公室 `www.drugoffice.gov.hk` 的版权 / 使用条款（未放行）；
+  - 民政事务总署牌照事务处 `www.hadla.gov.hk` 的条款（未放行）；
+  - 资料一线通 `api.data.gov.hk` / `data.gov.hk` 这几个数据集页面上的附加条款（403；第 2 节引的是 DATA.GOV.HK 通用条款 1.2 版）。
+- **CDLA-Permissive-2.0 的协议原文**（`https://cdla.dev/permissive-2-0/`）本环境未放行（2026-11-28：代理 403），第 10 节里对它的要求是凭记忆写的，
+  **未能对照原文核对**，需人工补查。
+
 上述数据都经 CSDI 取得，适用 CSDI 条款；部门条款如另有要求，应以部门条款为准，需人工补查。
 
 ## 7. 可視化三維地圖（無紋理模型）：3d.map.gov.hk 条款（细节一轮 R2 新增，逐字引文）
@@ -287,3 +296,75 @@ PLAN §1 不用」一句由此作废：`fetch/landsd_3d_tex_bake.py` 下载的�
 - **敏感区**：管线不给敏感区里的地标接网格；烘焙时任何落进敏感区的三角形一律删掉（本轮 0 个，最近的离政府区 27.5 m）。
 - **雕塑**：《版权条例》第 71 条（公众地方永久展示的建筑物与雕塑）是否覆盖 3D 游戏模型，没有判例【摘要】；独立雕塑（原型广场上的两只铜狮）删掉不用。
 - 以上都不是法律意见；本项目只作非商业的学习 / 研究（D3）。
+
+## 10. 铺面招牌数据（R6 新增）：港府 CSDI 的 7 个名册 + Overture places
+
+负责人 2026-11-28 的决定（D7，PLAN §1「品牌」一行已改）：电车走廊街墙底层的铺面招牌用**商户的真实名称**。数据由
+`fetch/shops_fetch.py` 一次性抓取到 `data-raw/shops/`（`sources.json` 记每个文件的数据集、部门、查询地址、行数、字节数与 sha256），
+管线 `src/stages/shops.ts` 离线、确定性地派生（见 `data-raw/README.md` 与 `central/README.md` 的 R6 一节）。
+
+### 10.1 港府名册（经 CSDI FeatureServer；适用第 1 节的 CSDI Portal Terms and Conditions of Use）
+
+查询方式与第 1–5 节的数据相同（`portal.csdi.gov.hk/server/rest/services/common/<数据集>/FeatureServer/0/query`，EPSG:2326 范围矩形，全部字段）。
+7 个数据集的 CSDI 元数据 XML（`portal.csdi.gov.hk/geoportal/rest/metadata/item/<数据集>/xml`，2026-11-28 取）**都没有** `resourceConstraints` /
+`useLimitation` / `otherConstraints` 元素——也就是说元数据里没有数据集自己的附加使用条件，只适用平台条款。元数据里与来源、时效有关的字段逐字如下：
+
+| 数据集 id | 管线代号 | title（逐字） | abstract（逐字） | organisationName（逐字） | 更新频率 / 元数据日期 |
+|---|---|---|---|---|---|
+| `fehd_rcd_1630036390312_58893` | `fehd_rl` | “Restaurant Licences” | “List of licensed restaurants in Hong Kong” | “Food and Environmental Hygiene Department” / “The Food and Environmental Hygiene Department” | daily / 2026-11-28 |
+| `fehd_rcd_1630036111498_75446` | `fehd_fl` | “Food Licences (except Restaurant Licences)” | “List of premises holding food licences (except restaurant licences) in Hong Kong” | “Food and Environmental Hygiene Department” / “The Food and Environmental Hygiene Department” | daily / 2026-11-27 |
+| `fehd_rcd_1695972959083_79626` | `fehd_ll` | “Licensed Liquor Premises” | “Licensed Liquor Premises” | “Liquor Licensing Board” / “The Food and Environmental Hygiene Department” | monthly / 2026-11-20 |
+| `hkma_rcd_1703644450700_16953` | `hkma_branch` | “Information of Branches of Retail Banks” | “Data of the branches of the retail banks” | “Hong Kong Monetary Authority” | asNeeded / 2026-06-28 |
+| `hkma_rcd_1703649275628_92556` | `hkma_atm` | “Information of Automated Teller Machines of Retail Banks” | “Data of the Automated Teller Machines of the retail banks” | “Hong Kong Monetary Authority” | asNeeded / 2026-06-09 |
+| `dh_rcd_1670482195182_20237` | `dh_asp` | “List of Authorized Sellers of Poisons (English Address Only)” | “The premises shown in the list are registered under section 13, Chapter 138 of the Pharmacy and Poisons Ordinance as being premises where the retail sale of poisons may be conducted.” | “Department of Health” / “Drug Office of the Department of Health” | quarterly / 2026-11-08 |
+| `had_rcd_1639475170528_37262` | `had_hotel` | “List of licensed hotels and guesthouses” | “Data of licensed premises, including licence number, premises name, premises address, district, coordinates (longitudes and latitudes) and the available contact phone, fax & email.” | “Home Affairs Department”（另有一位联系人的姓名，不抄录） | monthly / 2026-11-06 |
+
+- **署名**（按第 4 节的措辞，只换部门与处理方式；写进 `meta.sources` 的 `REF_CSDI_SHOP_LISTS`、ATTRIBUTION.txt 与鸣谢页）：
+  “Contains data from the Food and Environmental Hygiene Department, the Hong Kong Monetary Authority, the Department of Health and the Home Affairs Department, HKSAR Government, obtained from the Common Spatial Data Infrastructure (CSDI) Portal (portal.csdi.gov.hk). … the Government is not responsible for, and does not endorse, this game.”
+- **不是开放许可、不再许可**：与第 5 节相同——条款允许免费使用、复制、分发（含商业与非商业），没有明文授予修改；我们做的是按地址配对到楼宇临街面、
+  去重、筛选，以及把名称去掉法律后缀与分店字样（`signText`，不缩写、不翻译、不重打）。产物不另加任何许可。
+- **快照里有什么**：名册的全部字段原样存档（供复核与重跑）。HAD 旅馆名册带联络电话、传真、电邮字段，DH 名册带药剂师值班时间——管线**只读**名称、
+  地址、坐标、牌照类别与到期日，其余字段不进任何产物。
+- **各部门自己的条款**（食环署、金管局、衞生署、民政总署网站）未能打开，见第 6 节。
+
+### 10.2 Overture Maps places（release 2026-11-18.0）
+
+- 来源：`s3://overturemaps-us-west-2/release/2026-11-18.0/theme=places/type=place/`，与 `overture_fetch.py` 同一方法、同一范围；只留管线用到的列
+  （`id, geometry, bbox, version, sources, names, basic_category, taxonomy, confidence, addresses, operating_status, brand`——这一版没有规格里写的
+  `categories` 列，类别在 `basic_category` 与 `taxonomy`；网站、电邮、社交帐号、电话四列不留）。
+- 许可：places 主题按 **CDLA-Permissive-2.0**（Community Data License Agreement – Permissive, Version 2.0）发布；逐行的 `sources[].license`
+  在本快照里的取值与行数（一行可有多个来源）：CDLA-Permissive-2.0（Meta 13,514 行、Microsoft 461 行、其余少量）、Apache-2.0（Foursquare 536 行）、
+  CC0-1.0（AllThePlaces 60 行）。
+- **CDLA-Permissive-2.0 的义务（凭记忆，未能核对原文，见第 6 节）**：分享数据（不论是否修改）时须随数据提供协议文本或其链接；对「用数据算出的结果」
+  （Results）不设条件；不要求署名各贡献者。我们的做法：ATTRIBUTION.txt、`meta.sources` 与鸣谢页都写明「Overture Maps Foundation places, release
+  2026-11-18.0, CDLA-Permissive-2.0」并给出链接 `https://cdla.dev/permissive-2-0/`；快照目录的 `sources.json` 同样记着。
+- **Foursquare 的行（Apache-2.0）永不取名**（规格 D-2）：这些行的名称不进任何产物，免去 Apache-2.0 的 NOTICE 义务；它们只用来印证
+  「另一条记录说的这家店确实在这栋楼」（一个是 / 否，不抄任何内容）。管线在三处把关：`shop-records.ts`（`nameOk`）、`shops.ts`（定名时跳过）、
+  `pack.ts serializeShopSigns`（出处是这类行就报错）。
+- **不含 OpenStreetMap 数据**：places 主题不来自 OSM；OSM 的店铺数据（`addr:floor` 等）因 Overpass / Geofabrik 未放行没有使用（负责人问题 O2）。
+  所以铺面招牌图层不属 ODbL 数据库，`LICENSE-ODbL.txt` 的范围里写明了这一点。将来若加入 OSM 店铺，须另放一个文件并带 ODbL 声明（规格 D-3）。
+
+### 10.3 一层里用了两类来源：逐字段记出处（负责人问题 O3，默认「可以」）
+
+PLAN §3.2 的「每层只用一个来源」是为了不把 ODbL 数据与港府数据混在一个图层里。铺面招牌图层没有 ODbL 数据；它把港府名册与 Overture places
+的记录按地址配到同一栋楼、同名的并成一个商户，**每个名称字段各记出处**（招牌文字副文件的 `zhFrom` / `enFrom` = 来源代号 + 记录号，
+`meta.shops.sources` 列出用到的来源）。`pack.ts` 写文件前逐条核对：出处必须在已校验 sha256 的快照里，字串必须与 `signText(该记录的原始名称)` 逐字相同。
+
+### 10.4 真实店名与商标
+
+- 招牌上是商户的真实名称（D7），**只有名称**：不放标志、不用企业的标准色（负责人问题 O1，默认「不放」）。名称可能是注册商标；
+  本项目只作非商业的学习 / 研究（D3），ATTRIBUTION.txt 与鸣谢页写明「与这些商户无关，亦不代表其认可」。改为商业用途前须做商标与法律复核。
+- 楼宇 / 商场 / 屋苑名照旧过滤（`redlines.ts` 的 BLACKLIST 不变）；只有「在街面开铺的营运企业」那 17 个词（`D7_COMPANY_WORDS`）可以出现在
+  招牌字段里，且不能与楼宇标志词连用；六座地标的 D6 真名、游戏系列名在招牌字段里同样拦。`central.json`、JS 包、署名文件里没有任何店名。
+- 以上都不是法律意见。
+
+### 10.5 招牌字形图集的字体
+
+`fetch/sign_atlas_bake.py` 用 **Noto Sans CJK HK Bold** 渲染字形（`data-raw/signs/sources.json` 记着：Ubuntu 24.04 软件源的 `fonts-noto-cjk`
+1:20230817+repack1-3，`apt-get download` 后 `dpkg-deb -x` 解到仓库外，不安装；`.deb`、字体文件的 sha256，TTC 里的面序号 4）。许可是
+**SIL Open Font License 1.1**——包里的 `usr/share/doc/fonts-noto-cjk/copyright` 写 “Files: * / Copyright: 2010-2012, Google Corporation /
+License: SIL-1.1” 并附 OFL 1.1 全文；字体 name 表写 “This Font Software is licensed under the SIL Open Font License, Version 1.1. …”、
+“© 2014-2021 Adobe (http://www.adobe.com/).”、“Noto is a trademark of Google Inc.”（逐字记在 `sources.json` 的 `font.licenseEvidence`）。
+包的版权声明里**没有**「with Reserved Font Name …」一句（OFL 正文只定义了这个词）。**仓库与产物里都没有字体文件**，只有渲染出来的字形图
+（OFL 不对用字体做出的文档 / 图像设条件【凭记忆】）；署名里仍写明「Sign lettering: rendered from Noto Sans CJK (SIL Open Font License 1.1)」。
+

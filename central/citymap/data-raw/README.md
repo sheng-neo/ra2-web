@@ -8,7 +8,11 @@
 | `overture-2026-11-18.0/` | Overture Maps 快照（GeoParquet） | ODbL-1.0（OpenStreetMap；`segment.parquet` 里有 23 段来自 TomTom，同为 ODbL-1.0） |
 | `overture-2026-11-18.0/building.parquet` 中 `sources[].license = CC-BY-4.0` 的 264 行 | 东亚建筑轮廓（Shi, Q. et al. 2024, doi:10.5281/zenodo.8174931） | CC-BY-4.0，需署名 |
 | `landsd/` | 地政总署建筑与行人网络、土木工程拓展署 LiDAR DTM（经 CSDI 取得）；地政总署可視化三維地圖（無紋理模型）派生的分层屋面轮廓（经 CSDI 索引与 3d.map.gov.hk 下载接口取得） | CSDI 与可視化三維地圖网站使用条款（见 [`landsd/TERMS.md`](landsd/TERMS.md)），不是开放许可，不可再许可 |
+| `shops/csdi/` | R6 铺面招牌图层：港府 7 个名册（食环署食肆 / 食物 / 酒牌、金管局分行与柜员机、衞生署毒药销售商、民政总署旅馆；经 CSDI FeatureServer 取得） | CSDI 使用条款（见 [`landsd/TERMS.md`](landsd/TERMS.md) 第 10 节），不是开放许可，不可再许可 |
+| `shops/overture/place.parquet` | R6：Overture Maps places（不来自 OSM） | CDLA-Permissive-2.0（<https://cdla.dev/permissive-2-0/>）；Foursquare 的行 Apache-2.0（管线从不取其名称），AllThePlaces 的行 CC0-1.0 |
+| `signs/` | R6 招牌字形图集的清单（字形的码位、矩形、度量；图集本身在 `client/public/city/signs/`） | 字形由 Noto Sans CJK HK Bold 渲染（SIL OFL 1.1；仓库里没有字体文件） |
 | `../../client/public/city/central.json` | 管线产物：道路、电车轨、海面、区域、道具点 | ODbL-1.0（衍生数据库，见同目录 `LICENSE-ODbL.txt`） |
+| `../../client/public/city/signs/` 与 `central.json` 里的 `Building.shops` | 管线产物：铺面招牌的真实店名（负责人 D7）、字形图集、铺位（无名称） | 港府部分按 CSDI 使用条款、Overture 部分按 CDLA-Permissive-2.0（见同目录 `ATTRIBUTION.txt`）；不属 ODbL 数据库 |
 | 同上：建筑与地标数组、`terrain.bin` | 管线产物：港府数据 | CSDI 使用条款（见同目录 `ATTRIBUTION.txt`） |
 
 每个快照目录的 `sources.json` 列出了每个文件的来源、许可、抓取日期和 sha256；管线读文件时逐个校验。
@@ -83,3 +87,24 @@ gzip mtime 0，逐字节可复现，`--check` 只比较）。清单记全部页�
 - 暂未用到，留给后续里程碑：`connector.parquet`（M3 车道图）、`landsd-pedestrian-routes`（v1 天桥与扶梯）、
   `building.parquet`（只在 `pnpm citymap --buildings=overture` 对照时用；产物的建筑层来自地政总署）。
   是否先从仓库里删掉这些文件，由项目负责人决定（共约 2.1 MB）。
+
+## `shops/`、`signs/` 与 `client/public/city/signs/`（数据驱动的夜景铺面一轮 R6，负责人 D7）
+
+电车走廊街墙底层的铺面招牌用**商户的真实名称**。三步离线流程（前两步要 Python，第三步不要；全部确定性）：
+
+1. **`fetch/shops_fetch.py`**（一次性，联网；Python 3.11+、pyarrow）→ `shops/`：
+   - `csdi/<数据集>.geojson.gz`：港府 7 个名册在快照范围（EPSG:2326 W 833150 S 814970 E 835700 N 816950）里的全部要素、全部字段，按 OBJECTID 排序，gzip mtime 0；
+   - `overture/place.parquet`：bbox 与范围交叠的 places 行，按 id 排序，只留管线用到的列；
+   - `sources.json`：每个文件的数据集、部门、查询地址、许可、行数、字节数、sha256。`--meta-dir DIR` 另把 7 个数据集的 CSDI 元数据 XML 存到仓库外（核对条款用）。
+2. **`pnpm citymap --sign-glyphs=FILE`** → 字符清单（上了墙的店名、通用行业字、ASCII；只有字符与出处记录号，没有店名），再跑
+   **`fetch/sign_atlas_bake.py --glyphs FILE --font-src DIR`**（numpy、Pillow、scipy、fontTools；不联网）→ `client/public/city/signs/glyphs-<sha8>.webp`
+   与 `glyphs-low-<sha8>.webp`（1024 × 512 / 512 × 256 的 RGBA8 无损 WebP：4 个通道各是一页 8 位 SDF，Git LFS）以及 `signs/glyph-manifest.json.gz`、
+   `signs/sources.json`（字体的出处、sha256 与许可原文）。字体取 Ubuntu 软件源的 `fonts-noto-cjk`：`apt-get download fonts-noto-cjk` 后
+   `dpkg-deb -x` 解到仓库外的新目录，不安装、不进仓库。
+3. **`pnpm citymap`**（`src/stages/shops.ts` 及 `shop-*.ts`、`sign-text.ts`）：校验快照与图集的 sha256 → kit 墙 → 落楼、合并、判定 → D7 红线筛名 →
+   铺位、夜间状态、招牌 → 排字 → 写 `central.json`（`Building.shops`、`meta.shops`，无名称）与 `client/public/city/signs/shop-signs-<sha8>.json`（真实店名，逐条带出处）。
+   上墙的名字变了、用到图集里没有的字时这一步会报错并提示重跑第 2 步。
+
+刷新名册（重跑第 1 步）后店名会变：重跑第 2、3 步，更新 `src/stages/shops.test.ts` 里钉死的统计。`pnpm citymap --shops-debug=FILE`（FILE 必须在仓库外）
+写出每个商户的判定、出处与是否上墙，供复核准确率。规则、统计与准确率见 `central/README.md` 的 R6 一节。
+

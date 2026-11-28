@@ -12,6 +12,9 @@ Scope:
 * Not ODbL: the buildings and landmarks arrays of central.json (Lands Department data) and terrain.bin
   (CEDD LiDAR DTM) are independent HKSAR Government data used under the CSDI terms (see ATTRIBUTION.txt).
   They are kept as separate whole layers, combined with the ODbL layers only as a collective work.
+* Not ODbL: the shop bays inside the buildings array and the files under signs/ (HKSAR Government lists under the
+  CSDI terms and Overture Maps Foundation places under CDLA-Permissive-2.0) contain no OpenStreetMap data
+  (see ATTRIBUTION.txt).
 
 Derived database and how it is produced (ODbL section 4.6):
 * The derived database is central.json in this directory (central/client/public/city/central.json

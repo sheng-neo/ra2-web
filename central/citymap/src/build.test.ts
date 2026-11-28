@@ -12,11 +12,12 @@ import { groundOf, lowestGround } from './geo/ground';
 import { inRect } from './geo/polyline';
 import { pointInRing, ringCentroid, ringDistance, ringSimple, ringsTouch, signedArea2 } from './geo/ring';
 import { LANDMARKS } from './overrides/landmarks';
-import { blacklistHit, isLandmarkRealName, LANDMARK_REAL_NAMES, SERIES_NAMES } from './redlines';
-import { REF_EAST_ASIA_BUILDINGS, REF_OSM, REF_OVERTURE, REF_TOMTOM } from './sources/refs';
+import { blacklistHit, d7CompanyWord, isLandmarkRealName, LANDMARK_REAL_NAMES, SERIES_NAMES, shopSignHit } from './redlines';
+import { REF_EAST_ASIA_BUILDINGS, REF_OSM, REF_OVERTURE, REF_OVERTURE_PLACES, REF_TOMTOM } from './sources/refs';
 import { CITY_FILE, collectStrings, packCity, packOutputs, serializeCity, TERRAIN_FILE } from './stages/pack';
 import { project, projectRectBounds } from './stages/project';
-import { REF_CEDD_DTM, REF_LANDSD_3DVM, REF_LANDSD_3DVM_TEX, REF_LANDSD_BUILDINGS } from './stages/terrain-refs';
+import { REF_CEDD_DTM, REF_CSDI_SHOP_LISTS, REF_LANDSD_3DVM, REF_LANDSD_3DVM_TEX, REF_LANDSD_BUILDINGS } from './stages/terrain-refs';
+import { SHOP_SRC_ORDER } from './stages/shop-records';
 import { PARTS } from './stages/building-parts';
 import { LANDMARKS_DIR, clearCanopiesOfLandmarks, meshTriangles, readLandmarkDir } from './stages/landmark-meshes';
 
@@ -29,8 +30,8 @@ beforeAll(async () => {
   const build = await buildCity();
   city = build.city;
   grid = build.terrain.grid;
-  files = packCity(city);
-  outputs = packOutputs(city, grid);
+  files = packCity(city, build.extra);
+  outputs = packOutputs(city, grid, build.extra);
   // 整条管线（含 LOD2 分层体块的栅格合成）在并行跑测试时要十几秒
 }, 120_000);
 
@@ -414,9 +415,29 @@ describe('红线与字符串', () => {
   // 负责人 D6：central.json 里六座地标的 name 是真名（各出现一次）；把这 12 处（连引号）换成 "" 之后，产物里不得再有任何红线词
   const D6 = Object.values(LANDMARK_REAL_NAMES).flatMap((n) => [n.zh, n.en]);
 
-  it('产物（含署名文件）不含任何红线词；唯一例外是 central.json 里六座地标的真名（D6，各一次、只在地标名处）', () => {
-    for (const [name, raw] of files) {
-      let text = raw;
+  /** 负责人 D7：招牌文字副文件里 texts[i].zh / en 是真实店名——逐条按招牌字段的规则查过后换成空串，剩下的文本照常按词表查。 */
+  function withoutSignNames(name: string, raw: string): string {
+    if (!/^signs\/shop-signs-[0-9a-f]{8}\.json$/.test(name)) return raw;
+    const doc = JSON.parse(raw) as { texts: { zh?: string; en?: string }[] };
+    let exempt = 0;
+    let text = raw;
+    for (const t of doc.texts) {
+      for (const v of [t.zh, t.en]) {
+        if (v === undefined) continue;
+        expect(shopSignHit(v), `招牌字段 ${v}`).toBeUndefined();
+        if (d7CompanyWord(v)) exempt++;
+      }
+    }
+    // 名称只在行首的 "zh":…,"en":… 两个键里；整行的这两个键去掉后不得再有任何店名
+    text = text.replace(/^\{(?:"zh":"(?:[^"\\]|\\.)*",)?(?:"en":"(?:[^"\\]|\\.)*",)?/gm, '{');
+    for (const t of doc.texts) for (const v of [t.zh, t.en]) if (v && v.length >= 4) expect(text.includes(JSON.stringify(v)), `${v} 在名称字段之外`).toBe(false);
+    expect(exempt).toBe(city.meta.shops!.d7Exempt);
+    return text;
+  }
+
+  it('产物（含署名文件）不含任何红线词；例外只有 central.json 里六座地标的真名（D6）与招牌文字副文件名称字段里的真实店名（D7）', () => {
+    for (const [name, raw0] of files) {
+      let text = withoutSignNames(name, raw0);
       if (name === CITY_FILE) {
         for (const v of D6) {
           const parts = text.split(JSON.stringify(v));
@@ -432,9 +453,9 @@ describe('红线与字符串', () => {
   });
 
   it('署名与许可文本按 redlines.ts 的完整词表逐行也没有命中（这两份没有 D6 豁免；R4 + R5 整合：不写「the landmark …」）', () => {
-    for (const [name, text] of files) {
+    for (const [name, raw] of files) {
       if (name === CITY_FILE) continue;
-      for (const line of text.split('\n')) expect(blacklistHit(line), `${name}: ${line}`).toBeUndefined();
+      for (const line of withoutSignNames(name, raw).split('\n')) expect(blacklistHit(line), `${name}: ${line.slice(0, 80)}`).toBeUndefined();
     }
     expect(files.get('ATTRIBUTION.txt')!.toLowerCase()).not.toContain('the landmark');
   });
@@ -479,7 +500,10 @@ describe('红线与字符串', () => {
   });
 
   it('自由文本只有路名、地标名（D6 真名）和署名；其余字符串都是 ID 或枚举', () => {
-    const REFS = [REF_OSM, REF_OVERTURE, REF_TOMTOM, REF_EAST_ASIA_BUILDINGS, REF_LANDSD_BUILDINGS, REF_LANDSD_3DVM, REF_LANDSD_3DVM_TEX, REF_CEDD_DTM];
+    const REFS = [
+      REF_OSM, REF_OVERTURE, REF_TOMTOM, REF_EAST_ASIA_BUILDINGS, REF_LANDSD_BUILDINGS, REF_LANDSD_3DVM, REF_LANDSD_3DVM_TEX, REF_CEDD_DTM,
+      REF_CSDI_SHOP_LISTS, REF_OVERTURE_PLACES,
+    ];
     const ENUM = new Set([
       'central-city', 'EPSG:2326', 'dm', 'ovt',
       'tower', 'podium', 'house', 'civic', 'industrial', 'other',
@@ -510,6 +534,13 @@ describe('红线与字符串', () => {
         // R5 真实地标：目录名与带内容哈希的网格 / 图集文件名
         if (where === 'meta.landmarkMeshes.dir') expect(s).toBe('landmarks');
         else expect(s, where).toMatch(/^lm(l|t-bc3|t-bc3h|t-etch|t-bc3q|t-etcq|a-h|a-q)-[0-9a-f]{8}\.(bin|webp)$/);
+      } else if (/^meta\.shops\./.test(where)) {
+        // R6 铺面招牌：目录名、带内容哈希的文件名、sha256、来源代号——没有任何名称
+        if (where === 'meta.shops.dir') expect(s).toBe('signs');
+        else if (where === 'meta.shops.text') expect(s).toMatch(/^shop-signs-[0-9a-f]{8}\.json$/);
+        else if (/^meta\.shops\.glyphs(Low)?$/.test(where)) expect(s, where).toMatch(/^glyphs(-low)?-[0-9a-f]{8}\.webp$/);
+        else if (/^meta\.shops\.sha256\./.test(where)) expect(s, where).toMatch(/^[0-9a-f]{64}$/);
+        else expect((SHOP_SRC_ORDER as readonly string[]).includes(s), `${where} = ${s}`).toBe(true);
       } else if (/^landmarks\[\d+\]\.mesh\.high$/.test(where)) {
         expect(s, where).toMatch(/^lmh-[a-z-]+-[0-9a-f]{8}\.bin$/);
       } else if (/^landmarks\[\d+\]\.id$/.test(where)) {
@@ -559,7 +590,7 @@ describe('打包', () => {
   // 整个管线再跑一遍（R2 加了 LoD2 分层后约 5–6 s，超过默认 5 s）
   it('确定性：再构建一次逐字节相同（含 terrain.bin）', { timeout: 120000 }, async () => {
     const again = await buildCity();
-    const bytes = packOutputs(again.city, again.terrain.grid);
+    const bytes = packOutputs(again.city, again.terrain.grid, again.extra);
     for (const [name, b] of outputs) expect(Buffer.from(bytes.get(name)!).equals(b), name).toBe(true);
   });
 

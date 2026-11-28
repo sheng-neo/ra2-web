@@ -4,7 +4,7 @@
 import path from 'node:path';
 
 /** 管线版本：输出格式或算法变化时递增（写进 meta.build.pipelineVersion）。 */
-export const PIPELINE_VERSION = '0.5.1';
+export const PIPELINE_VERSION = '0.6.0';
 
 export const OVERTURE_RELEASE = '2026-11-18.0';
 
@@ -34,3 +34,9 @@ export const LANDSD_DIR = path.join(ROOT, 'data-raw', 'landsd');
 
 /** 产物目录（客户端 public/，Vite 原样拷贝）。 */
 export const OUT_DIR = path.resolve(ROOT, '..', 'client', 'public', 'city');
+
+/** R6 铺面招牌图层的原始快照（港府 CSDI 名册 + Overture places），由 fetch/shops_fetch.py 写。 */
+export const SHOPS_RAW_DIR = path.join(ROOT, 'data-raw', 'shops');
+
+/** R6 招牌字形图集的清单（fetch/sign_atlas_bake.py 写；图集本身在产物目录的 signs/ 下）。 */
+export const SIGNS_RAW_DIR = path.join(ROOT, 'data-raw', 'signs');

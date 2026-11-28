@@ -37,3 +37,16 @@ export const REF_EAST_ASIA_BUILDINGS: SourceRef = {
     'dataset doi:10.5281/zenodo.8174931, licensed CC BY 4.0, distributed via Overture Maps Foundation',
   url: 'https://doi.org/10.5281/zenodo.8174931',
 };
+
+/**
+ * R6 铺面招牌图层的 Overture places（不来自 OSM；CDLA-Permissive-2.0，协议要求随数据提供协议文本或其链接）。
+ * 取自 Foursquare 的行（Apache-2.0）只作旁证、从不取名，所以这里不列。
+ */
+export const REF_OVERTURE_PLACES: SourceRef = {
+  id: `ovt/${OVERTURE_RELEASE}/places`,
+  license: 'CDLA-Permissive-2.0',
+  attribution:
+    `Overture Maps Foundation, places theme (release ${OVERTURE_RELEASE}); used under the Community Data License Agreement - ` +
+    'Permissive, Version 2.0 (https://cdla.dev/permissive-2-0/). No OpenStreetMap data.',
+  url: 'https://cdla.dev/permissive-2-0/',
+};

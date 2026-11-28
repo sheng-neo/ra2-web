@@ -9,6 +9,8 @@ export const MAP_CREDIT = ['© OpenStreetMap contributors', 'Overture Maps Found
 
 const ODBL_URL = 'https://opendatacommons.org/licenses/odbl/1-0/';
 const CSDI_TERMS_URL = 'https://portal.csdi.gov.hk/csdi-webpage/doc/TNC';
+/** [r6:data] Overture places 的许可（协议要求随数据提供协议文本或其链接）。 */
+const CDLA_URL = 'https://cdla.dev/permissive-2-0/';
 
 export interface HudOptions {
   presets: readonly { id: string; label: string }[];
@@ -83,6 +85,24 @@ function creditsPanel(meta: CityMeta, close: () => void): HTMLElement {
       { class: 'note' },
       '電車、巴士、小巴、的士、渡輪及港鐵的名稱、塗裝與標誌屬各營運商所有，站名與目的地按數據照錄，僅用以重現街景；各營運商及站名提及的建築、機構與本作沒有關聯，亦不代表其認可；車身廣告均為虛構。本作只作非商業的學習與研究用途。',
     ),
+    // [r6:data] 负责人 D7（2026-11-28）：电车走廊铺面招牌上的真实店名——来源、免责说明与字体许可（没有这一层数据时不显示）
+    meta.shops
+      ? h(
+          'p',
+          { class: 'note' },
+          '部分資料來源：食物環境衞生署、香港金融管理局、衞生署及民政事務總署（經空間數據共享平台）；Overture Maps Foundation 地點數據（',
+          link(CDLA_URL, 'CDLA-Permissive-2.0'),
+          '）。招牌上的店名是這些商戶的真實名稱；本作只作非商業的學習與研究用途，與這些商戶無關，亦不代表其認可。招牌字體：Noto Sans CJK（SIL Open Font License 1.1）。',
+          h(
+            'span',
+            { class: 'en' },
+            ' Shop-sign data: Food and Environmental Hygiene Department, Hong Kong Monetary Authority, Department of Health and Home Affairs Department, ' +
+              'HKSAR Government (via the CSDI Portal); Overture Maps Foundation places (CDLA-Permissive-2.0). The names on the shop signs are the real names of ' +
+              'those businesses; this is a non-commercial study project and is not affiliated with or endorsed by them. Sign lettering: Noto Sans CJK ' +
+              '(SIL Open Font License 1.1).',
+          ),
+        )
+      : '',
     h('p', { class: 'note' }, `數據版本：${meta.build.pipelineVersion} · ${meta.build.inputsDigest.slice(0, 12)}`),
   );
 }

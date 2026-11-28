@@ -34,6 +34,7 @@
  * 有 dist/city/central.json 时同时测真实数据（city）与合成数据（fixture）。
  * 注意：SwiftShader 是 CPU 光栅化，帧率没有参考意义；renderer.info 的计数有。
  */
+import { createHash } from 'node:crypto'; // [r6:data]
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import fs from 'node:fs';
@@ -74,6 +75,8 @@ const MAX_FACADE_MB = { phone: 75, desktop: 87, low: 16.5 };
 const MAX_DATA_BYTES = 2.5 * 1024 * 1024;
 /** 流式加载的贴面贴图（city/facades/）与 R5 地标网格 / 图集（city/landmarks/）：首帧之后才下载，只报告，不计入首帧前的下载。 */
 const isFacade = (url) => url.includes('/city/facades/') || url.includes('/city/landmarks/');
+/** [r6:data] R6 招牌文字副文件与字形图集（city/signs/）：同样首帧之后才取，不计入首帧前的下载。 */
+const isSigns = (url) => url.includes('/city/signs/');
 /** 产物挂载的子路径（与 Dockerfile 一致）。 */
 const MOUNT = '/central';
 
@@ -252,14 +255,119 @@ function scanDist(dist) {
   return { hits: hits.slice(0, 10), stripped, found: new Set([...used.keys(), ...usedFix.keys()]).size, exempt: exempt.length, d6: d6.length, d6Stripped };
 }
 
+/**
+ * [r6:data] 负责人 D7（2026-11-28，电车走廊铺面招牌用真实店名）的产物检查（规格 §1.5 D7-4）。JS 包没有任何 D7 豁免（上面的 scanDist 不变）；
+ * 这里另查数据文件：dist/city/central.json、dist/city/signs/shop-signs-*.json 与 dist/city/ATTRIBUTION.txt。不分大小写（与管线相同）。
+ * 1. 真实店名只许在招牌文字副文件的 texts[i].zh / texts[i].en；其余任何字符串（副文件别的字段、central.json 除六座地标名之外的全部字符串、
+ *    署名文件的每一行）命中任何红线词或游戏系列名 → 失败；
+ * 2. texts[i].zh / en 里：游戏系列名、六座地标的 D6 真名、不属于 D7_COMPANY_WORDS 的红线词（楼宇 / 商场 / 屋苑名）、
+ *    企业词 + 楼宇标志词（渣打銀行大廈）→ 失败；
+ * 3. 含企业词的招牌字串个数必须等于 central.json 的 meta.shops.d7Exempt；
+ * 4. 每个名称字段都要有出处（zhFrom / enFrom），来源必须在 meta.shops.sources 里；副文件名与 sha256 要与 meta.shops 对得上。
+ * 没有 meta.shops（没有这一层）时只做第 1 条里 central.json 与署名文件的部分。
+ */
+function scanShopData(dist) {
+  const hits = [];
+  const cityPath = path.join(dist, 'city/central.json');
+  if (!fs.existsSync(cityPath)) return { hits, texts: 0, exempt: 0, checked: false };
+  const src = fs.readFileSync(path.join(root, '../citymap/src/redlines.ts'), 'utf8');
+  const { plain, series } = redlineWords();
+  const company = [...(src.split('export const D7_COMPANY_WORDS')[1]?.split('];')[0] ?? '').matchAll(/'([^']+)'/g)].map((m) => m[1]);
+  const marker = new RegExp(/const D7_BUILDING_MARKER = \/(.+?)\/i;/.exec(src)?.[1] ?? '$^', 'i');
+  const d6 = landmarkRealNames();
+  if (company.length < 10 || company.some((w) => !plain.includes(w))) hits.push(`redlines.ts 的 D7_COMPANY_WORDS 解析出 ${company.length} 个词（应是 BLACKLIST 的子集）`);
+  if (marker.source === '$^') hits.push('redlines.ts 的 D7_BUILDING_MARKER 解析不出来');
+  const lower = (s) => s.toLowerCase();
+  const all = [...plain, ...series].map(lower);
+  const companyL = company.map(lower);
+  const nonCompany = plain.filter((w) => !company.includes(w)).map(lower);
+  const anyHit = (s) => all.find((w) => lower(s).includes(w));
+  const signHit = (s) => {
+    const l = lower(s);
+    return (
+      series.map(lower).find((w) => l.includes(w)) ?? d6.map(lower).find((w) => l.includes(w)) ?? nonCompany.find((w) => l.includes(w)) ??
+      (companyL.some((w) => l.includes(w)) && marker.test(s) ? `${companyL.find((w) => l.includes(w))} + ${marker.exec(s)[0]}` : undefined)
+    );
+  };
+  const strings = (v, where, out) => {
+    if (typeof v === 'string') out.push([where, v]);
+    else if (Array.isArray(v)) v.forEach((e, i) => strings(e, `${where}[${i}]`, out));
+    else if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) strings(x, where ? `${where}.${k}` : k, out);
+    return out;
+  };
+  const cityText = fs.readFileSync(cityPath, 'utf8');
+  const city = JSON.parse(cityText);
+  // central.json：除六座地标名（D6，管线已按 id 逐字核对）之外不得有任何红线词
+  for (const [where, s] of strings(city, '', [])) {
+    if (/^landmarks\[\d+\]\.name\.(zh|en)$/.test(where) && d6.includes(s)) continue;
+    const w = anyHit(s);
+    if (w) hits.push(`central.json ${where}: ${w}`);
+  }
+  const attr = path.join(dist, 'city/ATTRIBUTION.txt');
+  if (fs.existsSync(attr)) {
+    fs.readFileSync(attr, 'utf8').split('\n').forEach((line, i) => {
+      const w = anyHit(line);
+      if (w) hits.push(`ATTRIBUTION.txt 第 ${i + 1} 行: ${w}`);
+    });
+  }
+  const meta = city.meta?.shops;
+  const dir = path.join(dist, 'city', meta?.dir ?? 'signs');
+  const found = fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => /^shop-signs-[0-9a-f]{8}\.json$/.test(f)) : [];
+  if (!meta) {
+    if (found.length) hits.push(`dist/city/signs/ 有 ${found.length} 个招牌文字副文件，central.json 却没有 meta.shops`);
+    return { hits: hits.slice(0, 10), texts: 0, exempt: 0, checked: false };
+  }
+  if (found.length !== 1 || found[0] !== meta.text) hits.push(`招牌文字副文件应正好是 ${meta.text}，dist 里有 ${found.join(', ') || '（无）'}`);
+  let texts = 0;
+  let exempt = 0;
+  for (const f of found) {
+    const raw = fs.readFileSync(path.join(dir, f));
+    const sha = createHash('sha256').update(raw).digest('hex');
+    if (f === meta.text && sha !== meta.sha256.text) hits.push(`${f} 的 sha256 与 meta.shops 不符`);
+    if (!f.includes(sha.slice(0, 8))) hits.push(`${f} 的文件名与内容哈希不符`);
+    const doc = JSON.parse(raw.toString('utf8'));
+    for (const [where, s] of strings(doc, '', [])) {
+      const m = /^texts\[(\d+)\]\.(zh|en)$/.exec(where);
+      if (!m) {
+        const w = anyHit(s);
+        if (w) hits.push(`${f} ${where}: ${w}（名称字段之外）`);
+        continue;
+      }
+      texts++;
+      const t = doc.texts[Number(m[1])];
+      const from = m[2] === 'zh' ? t.zhFrom : t.enFrom;
+      if (!from?.src || !from?.id) hits.push(`${f} ${where}: 没有出处`);
+      else if (!meta.sources.includes(from.src)) hits.push(`${f} ${where}: 来源 ${from.src} 不在 meta.shops.sources 里`);
+      const w = signHit(s);
+      if (w) hits.push(`${f} ${where}: ${w}`);
+      if (companyL.some((c) => lower(s).includes(c))) exempt++;
+    }
+    for (const t of doc.texts) if ((t.zhFrom && t.zh === undefined) || (t.enFrom && t.en === undefined)) hits.push(`${f}: 有出处却没有名称字段`);
+  }
+  if (exempt !== meta.d7Exempt) hits.push(`含 D7 企业词的招牌字串 ${exempt} 个 ≠ meta.shops.d7Exempt ${meta.d7Exempt}`);
+  for (const [name, sha] of [[meta.glyphs, meta.sha256.glyphs], [meta.glyphsLow, meta.sha256.glyphsLow]]) {
+    const file = path.join(dir, name);
+    if (!fs.existsSync(file)) hits.push(`缺少字形图集 ${name}`);
+    else if (createHash('sha256').update(fs.readFileSync(file)).digest('hex') !== sha) hits.push(`${name} 的 sha256 与 meta.shops 不符（Git LFS 没拉？）`);
+  }
+  return { hits: hits.slice(0, 10), texts, exempt, checked: true };
+}
+
 async function run() {
   fs.mkdirSync(outDir, { recursive: true });
   if (!args.includes('--no-build')) await build({ root, logLevel: 'warn' });
   const red = scanDist(path.join(root, 'dist'));
-  const redHits = red.hits;
+  const shopScan = scanShopData(path.join(root, 'dist')); // [r6:data]
+  const redHits = [...red.hits, ...shopScan.hits]; // [r6:data]
   console.log(
     `紅線詞掃描：transit-data 含紅線詞的字面量與 D6 地標真名共 ${red.exempt} 種（D6 ${red.d6} 個），產物裡認出 ${red.found} 種、剔除 ${red.stripped} 處` +
       `（其中 D6 名字 ${red.d6Stripped} 處）；其餘命中 ${redHits.length} 條`,
+  );
+  // [r6:data]
+  console.log(
+    shopScan.checked
+      ? `D7 招牌數據掃描：名稱字段 ${shopScan.texts} 個（含企業詞 ${shopScan.exempt} 個，與 meta.shops.d7Exempt 相符），名稱字段之外、central.json 與署名文件無紅線詞；命中 ${shopScan.hits.length} 條`
+      : `D7 招牌數據掃描：沒有 meta.shops（只查了 central.json 與署名文件）；命中 ${shopScan.hits.length} 條`,
   );
   const server = await serveLikeProduction(path.join(root, 'dist'));
   const origin = `http://127.0.0.1:${server.address().port}`;
@@ -294,6 +402,26 @@ async function run() {
       if (errors.length > 2 || !idle) failures.push(`city/facades-404: console error ×${errors.length}（≤ 2）、idle ${idle}、請求 ${facadeReq} 次`);
       report.push({ target: 'facades-404', errors: errors.length, idle, requests: facadeReq });
       await page.close();
+      // [r6:data] 招牌文件（city/signs/）全部 404：最多 1 条 console error，照样进得去（规格 §3.4：没有字的牌面照画）
+      {
+        const sp = await browser.newPage({ viewport: { width: 800, height: 450 } });
+        const errs = [];
+        sp.on('console', (m) => m.type() === 'error' && errs.push(m.text()));
+        sp.on('pageerror', (e) => errs.push(String(e)));
+        let signReq = 0;
+        await sp.route((u) => isSigns(u.href), (r) => {
+          signReq++;
+          return r.fulfill({ status: 404, body: '' });
+        });
+        await sp.goto(base);
+        await sp.waitForFunction('window.__central && (window.__central.ready || window.__central.error)', null, { timeout: 180000 });
+        const startErr = await sp.evaluate('window.__central.error ?? null');
+        await sp.evaluate(`window.__central.setView('statue', true)`);
+        await sp.waitForTimeout(3000);
+        if (startErr || errs.length > 1) failures.push(`city/signs-404: 啟動錯誤 ${startErr}、console error ×${errs.length}（≤ 1）、請求 ${signReq} 次`);
+        report.push({ target: 'signs-404', errors: errs.length, requests: signReq });
+        await sp.close();
+      }
       // 窗口变大：DPR 重新封顶，显存仍在手机上限内
       const ctx = await browser.newContext({ viewport: { width: 874, height: 402 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
       const p2 = await ctx.newPage();
@@ -377,11 +505,11 @@ async function run() {
         const loadMs = Date.now() - t0;
         const done = await Promise.all(sizes);
         const totalBytes = done.reduce((n, s) => n + s.bytes, 0);
-        const dataBytes = done.filter((s) => s.url.includes('/city/') && !isFacade(s.url)).reduce((n, s) => n + s.bytes, 0);
+        const dataBytes = done.filter((s) => s.url.includes('/city/') && !isFacade(s.url) && !isSigns(s.url)).reduce((n, s) => n + s.bytes, 0); // [r6:data]
         if (dataBytes > MAX_DATA_BYTES) failures.push(`${tag}: 地圖數據下載 ${dataBytes} B > ${MAX_DATA_BYTES}`);
         // 流式数据（贴面、地标）只能在首帧之后请求：否则上面按网址排除就漏算了首帧前的下载
         const early = await page.evaluate(
-          `performance.getEntriesByType('resource').filter((e) => (e.name.includes('/city/facades/') || e.name.includes('/city/landmarks/')) && !(e.startTime >= window.__readyAt)).map((e) => e.name)`,
+          `performance.getEntriesByType('resource').filter((e) => (e.name.includes('/city/facades/') || e.name.includes('/city/landmarks/') || e.name.includes('/city/signs/')) && !(e.startTime >= window.__readyAt)).map((e) => e.name)`, // [r6:data] 招牌文件同样首帧之后才取
         );
         if (early.length) failures.push(`${tag}: 首幀前就請求了流式數據 ${early.length} 個（${early.slice(0, 3).join(', ')}）`);
         // 等加载层淡出

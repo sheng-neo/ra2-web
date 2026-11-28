@@ -1,0 +1,46 @@
+{
+  "dataset": "R6 sign glyph atlas (SDF) rendered from Noto Sans CJK HK Bold",
+  "release": "1:20230817+repack1-3",
+  "attribution": [
+    "Sign lettering: rendered from Noto Sans CJK (SIL Open Font License 1.1)"
+  ],
+  "notes": "glyph-manifest.json.gz is written by fetch/sign_atlas_bake.py; the atlas pages it lists are in client/public/city/signs/ and are verified by sha256. No font file is committed or shipped.",
+  "font": {
+    "id": "NotoSansCJKhk-Bold",
+    "family": "Noto Sans CJK HK",
+    "style": "Bold",
+    "version": "Version 2.004;hotconv 1.0.118;makeotfexe 2.5.65603",
+    "package": "fonts-noto-cjk",
+    "packageVersion": "1:20230817+repack1-3",
+    "packageSource": "Ubuntu 24.04 (noble) archive, apt-get download (not installed)",
+    "debSha256": "7d64b985f6fe128c99eae5610d5c047338e572bdcfb2bb09736be01b824a7f6c",
+    "file": "usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc",
+    "fileSha256": "faa5f3656a78b2e2d450d27fe8382c778bc2b6bb5ea29c986664a6a435056ceb",
+    "fileBytes": 20050760,
+    "faceIndex": 4,
+    "license": "OFL-1.1",
+    "licenseEvidence": {
+      "packageCopyrightFile": "usr/share/doc/fonts-noto-cjk/copyright",
+      "packageCopyrightStatement": "Files: *\nCopyright: 2010-2012, Google Corporation\nLicense: SIL-1.1",
+      "fontCopyright": "© 2014-2021 Adobe (http://www.adobe.com/).",
+      "fontTrademark": "Noto is a trademark of Google Inc.",
+      "fontLicenseDescription": "This Font Software is licensed under the SIL Open Font License, Version 1.1. This Font Software is distributed on an \"AS IS\" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the SIL Open Font License for the specific language, permissions and limitations governing your use of this Font Software.",
+      "fontLicenseUrl": "http://scripts.sil.org/OFL",
+      "reservedFontName": "none declared: the package's copyright statement carries no 'with Reserved Font Name' clause; the OFL text only defines the term"
+    },
+    "note": "The font file is not committed and not shipped; only glyph shapes rendered from it are (the OFL places no conditions on documents or images made with the font)."
+  },
+  "files": [
+    {
+      "file": "glyph-manifest.json.gz",
+      "layer": "signs/glyphs",
+      "licenses": [
+        "OFL-1.1 (font); rendered glyph images"
+      ],
+      "sha256": "97ace33bac55ebf27c8da4cedfa717b617560cf8fc30a781c4ff8b1910294b62",
+      "bytes": 3518,
+      "rows": 322,
+      "fetched": "2026-11-28"
+    }
+  ]
+}

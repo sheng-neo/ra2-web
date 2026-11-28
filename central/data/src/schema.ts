@@ -9,6 +9,8 @@
  * - three.js 侧的换算 (x, y, z)sim → (x, z, −y)three 只允许写在客户端一个函数里。
  */
 
+import type { BuildingShops, ShopsMeta } from './shops';
+
 export const CITY_FORMAT = 'central-city' as const;
 export const CITY_FORMAT_VERSION = 1 as const;
 
@@ -48,6 +50,8 @@ export interface CityMeta {
   hires?: HiresMeta;
   /** R5 地标真实网格与图集（可选字段）；没有烘焙产物时省略。 */
   landmarkMeshes?: LandmarkMeshMeta;
+  /** R6 电车走廊铺面的招牌文字副文件与字形图集（可选字段，见 shops.ts ShopsMeta）；没有铺面数据时省略。 */
+  shops?: ShopsMeta;
 }
 
 export type BuildingKind = 'tower' | 'podium' | 'house' | 'civic' | 'industrial' | 'other';
@@ -100,6 +104,12 @@ export interface Building {
    * 不在走廊里、在敏感区里、六座地标、照片里有脚手架 / 绿网 / 围板、或几何指纹与烘焙时不同的楼一律省略（客户端照旧用 R3 贴面）。
    */
   hires?: BuildingHires;
+  /**
+   * R6 电车走廊数据驱动铺面（可选字段，不改 CITY_FORMAT_VERSION；见 shops.ts BuildingShops）：朝电车轨的街墙底层换成夜景铺面的
+   * 墙段、铺位与招牌，由管线 stages/shops.ts 从港府 CSDI 名册与 Overture 地点数据派生。这里不含任何名称（负责人 D7：真实店名只在
+   * 副文件 city/signs/shop-signs-<sha8>.json）。不在走廊、在敏感区内或 3 m 内、地标及朝向地标的墙一律没有。
+   */
+  shops?: BuildingShops;
 }
 
 /**

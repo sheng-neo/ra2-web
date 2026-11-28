@@ -71,3 +71,50 @@ const STREET_SUFFIX = /(道|街|里|巷|徑|臺|台|坊|路|梯|road|street|lane
 export function buildingLikeName(s: string): boolean {
   return BUILDING_MARKER.test(s) && !STREET_SUFFIX.test(s.trim());
 }
+
+/**
+ * 负责人 D7（2026-11-28）：电车走廊铺面招牌用商户的真名。豁免同样很窄——
+ * 真名只能出现在招牌文字副文件 city/signs/shop-signs-<sha8>.json 的 texts[i].zh / texts[i].en 两个字段里（逐条带出处、
+ * 与快照记录的名称逐字对得上，见 stages/pack.ts serializeShopSigns）；central.json、JS 包、署名文件一律照旧按 BLACKLIST 拦截。
+ *
+ * D7-1：词表里「在街面开铺的营运企业」——只有它们可以出现在招牌字段里。BLACKLIST 的其余词条一律当作楼宇 / 商场 / 屋苑名，
+ * 在招牌字段里也不豁免（置地、太古、Wheelock、IFC、Lippo……）。
+ */
+export const D7_COMPANY_WORDS: readonly string[] = [
+  'HSBC', '匯豐', '滙豐', 'Bank of China', '中銀', '中國銀行', 'Standard Chartered', '渣打', 'Citibank', '花旗', 'Hang Seng', '恒生', '恆生',
+  'Bank of East Asia', '東亞銀行', 'Hutchison', '和記',
+];
+
+const COMPANY_LOWER = D7_COMPANY_WORDS.map((w) => w.toLowerCase());
+const NON_COMPANY = BLACKLIST.filter((w) => !COMPANY_LOWER.includes(w.toLowerCase()) && !SERIES_NAMES.includes(w));
+const NON_COMPANY_LOWER = NON_COMPANY.map((w) => w.toLowerCase());
+/** 企业词与这些字同时出现，就是楼名（渣打銀行大廈、HSBC Main Building）。规格列的是前六个；中心 / 廣場 / Centre / House / Plaza 是这里多收的（只会更严）。 */
+const D7_BUILDING_MARKER = /大廈|大樓|商場|Building|Tower|Mall|中心|廣場|Centre|Center|House|Plaza/i;
+
+/** s 里的 D7 企业词（没有时 undefined）。 */
+export function d7CompanyWord(s: string): string | undefined {
+  const l = s.toLowerCase();
+  const i = COMPANY_LOWER.findIndex((w) => l.includes(w));
+  return i >= 0 ? D7_COMPANY_WORDS[i] : undefined;
+}
+
+/**
+ * D7-2：招牌字段（texts[i].zh / en）里第一个不豁免的命中；没有时 undefined。依次：
+ * 1. 游戏系列名（大小写不敏感）；2. 六座地标的 D6 真名；3. BLACKLIST 里不是 D7 企业词的词；
+ * 4. 企业词与楼宇标志词（大廈、大樓、商場、Building、Tower、Mall、中心、廣場、Centre、House、Plaza）同时出现。
+ */
+export function shopSignHit(s: string): string | undefined {
+  const l = s.toLowerCase();
+  const series = SERIES_NAMES.find((g) => l.includes(g.toLowerCase()));
+  if (series) return series;
+  for (const n of Object.values(LANDMARK_REAL_NAMES)) {
+    if (l.includes(n.zh.toLowerCase())) return n.zh;
+    if (l.includes(n.en.toLowerCase())) return n.en;
+  }
+  const i = NON_COMPANY_LOWER.findIndex((w) => l.includes(w));
+  if (i >= 0) return NON_COMPANY[i];
+  const company = d7CompanyWord(s);
+  const marker = company ? D7_BUILDING_MARKER.exec(s) : null;
+  if (company && marker) return `${company} + ${marker[0]}`;
+  return undefined;
+}

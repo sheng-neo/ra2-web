@@ -100,3 +100,21 @@ export const REF_LANDSD_BUILDINGS: SourceRef = {
     `${csdiAttribution('Lands Department', BUILDINGS_PROCESSING)}\n` + csdiAttributionZh('地政總署', BUILDINGS_PROCESSING),
   url: 'https://portal.csdi.gov.hk/geoportal/?datasetId=landsd_rcd_1637211194312_35158',
 };
+
+const SHOPS_PROCESSING: Processing = {
+  en: 'matched to building frontages by address, de-duplicated and filtered; business names shortened by dropping legal suffixes and branch qualifiers',
+  zh: '按地址配對到樓宇臨街面、去除重複及篩選；商戶名稱只刪去法律後綴及分店字樣',
+};
+
+/**
+ * R6 铺面招牌图层的四个部门（食环署食肆 / 食物 / 酒牌、金管局分行与柜员机、衞生署毒药销售商、民政总署旅馆；
+ * 条款见 data-raw/landsd/TERMS.md 第 10 节）。措辞同第 4 节，只换部门与处理方式。
+ */
+export const REF_CSDI_SHOP_LISTS: SourceRef = {
+  id: 'csdi/shop-lists-2026-11-28',
+  license: CSDI_LICENSE,
+  attribution:
+    `${csdiAttribution('Food and Environmental Hygiene Department, the Hong Kong Monetary Authority, the Department of Health and the Home Affairs Department', SHOPS_PROCESSING)}\n` +
+    csdiAttributionZh('食物環境衞生署、香港金融管理局、衞生署及民政事務總署', SHOPS_PROCESSING),
+  url: 'https://portal.csdi.gov.hk/geoportal/?datasetId=fehd_rcd_1630036390312_58893',
+};

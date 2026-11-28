@@ -6,16 +6,17 @@
  * - 建筑（及由建筑轮廓得出的地标摆放）：默认地政总署 Building（CSDI 条款），可整层换回 Overture；
  * - 地形：CEDD 2020 LiDAR DTM（CSDI 条款），单独写 terrain.bin。
  */
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
-import { CITY_FORMAT, CITY_FORMAT_VERSION, type CityFile, type SourceRef } from '@central/data';
-import { EXTENT, LANDSD_DIR, MVP_RECT, ORIGIN, OUT_DIR, PIPELINE_VERSION, RAW_DIR } from './config';
+import { CITY_FORMAT, CITY_FORMAT_VERSION, type CityFile, type ShopsMeta, type SourceRef } from '@central/data';
+import { EXTENT, LANDSD_DIR, MVP_RECT, ORIGIN, OUT_DIR, PIPELINE_VERSION, RAW_DIR, SHOPS_RAW_DIR, SIGNS_RAW_DIR } from './config';
 import { groundOf } from './geo/ground';
 import { sha256Hex } from './geo/hash';
 import { LANDMARKS } from './overrides/landmarks';
 import { landsdBuildingSource } from './sources/landsd-buildings';
 import { readOverture } from './sources/overture';
 import { overtureBuildingSource } from './sources/overture-buildings';
-import { REF_OSM, REF_OVERTURE } from './sources/refs';
+import { REF_OSM, REF_OVERTURE, REF_OVERTURE_PLACES } from './sources/refs';
 import { addBuildingParts, readModels, type PartsStats } from './stages/building-parts';
 import { buildBuildings } from './stages/buildings';
 import { FACADES_DIR, attachFacades, readFacadeDir, readFacades, verifyFacadeFiles, type FacadesStats } from './stages/facades';
@@ -33,14 +34,17 @@ import {
   type LandmarkMeshStats,
 } from './stages/landmark-meshes';
 import { placeLandmarks } from './stages/landmarks';
+import { serializeShopSigns, shopSignsFileName, type PackExtra } from './stages/pack';
 import { buildProps } from './stages/props';
 import { projectRectBounds, unproject } from './stages/project';
 import { buildRails } from './stages/rails';
 import { buildRoads } from './stages/roads';
+import { buildShops, overtureDatasetsUsed, sourcesUsed, type ShopsBuild, type ShopsStats } from './stages/shops';
+import { SIGNS_OUT_DIR, buildShopSigns, glyphRequest, readGlyphManifest, verifyGlyphFiles } from './stages/sign-text';
 import { loadSnapshot } from './stages/snapshot';
 import { buildTerrain, type TerrainBuild } from './stages/terrain';
 import { readLandsdBuildings } from './stages/terrain-buildings';
-import { REF_CEDD_DTM, REF_LANDSD_3DVM, REF_LANDSD_3DVM_TEX } from './stages/terrain-refs';
+import { REF_CEDD_DTM, REF_CSDI_SHOP_LISTS, REF_LANDSD_3DVM, REF_LANDSD_3DVM_TEX } from './stages/terrain-refs';
 import { buildWater } from './stages/water';
 import { buildZones } from './stages/zones';
 
@@ -58,6 +62,13 @@ export interface BuildOptions {
   facadesDir?: string;
   /** R5 地标网格与图集目录（校验 sha256 用），默认 client/public/city/landmarks。 */
   landmarksDir?: string;
+  /** R6 铺面招牌图层的快照目录，默认 data-raw/shops；null = 不做这一层（目录不存在时也不做）。 */
+  shopsDir?: string | null;
+  /** R6 招牌字形图集的清单目录（默认 data-raw/signs）与图集目录（校验 sha256 用，默认 client/public/city/signs）。 */
+  signsDir?: string;
+  signsOutDir?: string;
+  /** 只算到「哪些名字上了墙」为止，返回字符清单（给 fetch/sign_atlas_bake.py）；不读字形清单、不出招牌文件。 */
+  signGlyphsOnly?: boolean;
 }
 
 export interface CityBuild {
@@ -72,6 +83,14 @@ export interface CityBuild {
   hires: HiresStats | null;
   /** R5 地标真实网格的统计（没有烘焙清单或 Overture 建筑层时为 null）。 */
   landmarkMeshes: LandmarkMeshStats | null;
+  /** R6 铺面招牌图层的统计（没有快照或 Overture 建筑层时为 null）。 */
+  shops: ShopsStats | null;
+  /** 调试 / 复核用的铺面中间结果（含名称，只在内存里；不进产物）。 */
+  shopsDebug: ShopsBuild['debug'] | null;
+  /** 交给 packOutputs 的附加内容：招牌文字副文件与署名要列的数据集。 */
+  extra: PackExtra;
+  /** signGlyphsOnly：字形图集要收的字符清单。 */
+  glyphRequest: ReturnType<typeof glyphRequest> | null;
 }
 
 export async function buildCity(opts: BuildOptions = {}): Promise<CityBuild> {
@@ -121,7 +140,41 @@ export async function buildCity(opts: BuildOptions = {}): Promise<CityBuild> {
     withMeshes.stats.canopiesTrimmed = cleared.trimmed;
     withMeshes.stats.canopiesDropped = cleared.dropped;
   }
-  const buildings = cleared?.buildings ?? cut?.buildings ?? facaded;
+  const buildings0 = cleared?.buildings ?? cut?.buildings ?? facaded;
+  // R6 电车走廊数据驱动铺面（负责人 D7）：港府名册 + Overture places 的快照 → Building.shops（无名称）与招牌真名。
+  // 在高清层、地标切口、雨篷让位之后：kit 墙、铺位与雨篷都按最终的楼算。
+  const shopsDir = opts.shopsDir === undefined ? SHOPS_RAW_DIR : opts.shopsDir;
+  const shopSnap = landsd && shopsDir && existsSync(path.join(shopsDir, 'sources.json')) ? loadSnapshot(shopsDir) : null;
+  const shops = shopSnap
+    ? await buildShops(shopSnap, { buildings: buildings0, rails: buildRails(ovt.segments, extent), roads: roads.roads, landmarks, sensitive: zones.sensitive, terrain: terrain.grid })
+    : null;
+  const buildings = shops?.buildings ?? buildings0;
+  let shopsMeta: ShopsMeta | null = null;
+  let signsDigest = '';
+  const extra: PackExtra = {};
+  if (shops && !opts.signGlyphsOnly) {
+    // 字形图集清单（校验 sha256）→ 排字 → D7 出处与红线核对 → 副文件文本与文件名
+    const signSnap = loadSnapshot(opts.signsDir ?? SIGNS_RAW_DIR);
+    const manifest = readGlyphManifest(signSnap.files);
+    const outDir = opts.signsOutDir ?? path.join(OUT_DIR, SIGNS_OUT_DIR);
+    verifyGlyphFiles(manifest, (name) => (existsSync(path.join(outDir, name)) ? readFileSync(path.join(outDir, name)) : null));
+    const used = sourcesUsed(shops.names);
+    const { text, d7Exempt } = serializeShopSigns(buildShopSigns(shops.names, manifest), shops.index, used);
+    const file = shopSignsFileName(text);
+    shopsMeta = {
+      dir: SIGNS_OUT_DIR,
+      text: file,
+      glyphs: manifest.atlas.file,
+      glyphsLow: manifest.atlas.low,
+      sha256: { text: sha256Hex(text), glyphs: manifest.atlas.sha256.file, glyphsLow: manifest.atlas.sha256.low },
+      bytes: Buffer.byteLength(text, 'utf8') + manifest.atlas.bytes.file + manifest.atlas.bytes.low,
+      d7Exempt,
+      sources: used,
+    };
+    signsDigest = signSnap.inputsDigest;
+    extra.shopSigns = { file: `${SIGNS_OUT_DIR}/${file}`, text };
+    extra.placeDatasets = overtureDatasetsUsed(shops.names, shops.index);
+  }
   // [r45:fix] 地标网格在行人高度的实心范围（客户端的走线、街上设施、路灯杆避开它；网格在街面高度会伸出旧轮廓）
   const street = withMeshes ? landmarkStreetSections(withMeshes.landmarks, meshes, ground) : null;
   if (withMeshes && street) withMeshes.stats.streetRings = street.rings;
@@ -131,6 +184,10 @@ export async function buildCity(opts: BuildOptions = {}): Promise<CityBuild> {
   if (withParts && withParts.stats.buildingsWithParts > 0) sources.set(REF_LANDSD_3DVM.id, REF_LANDSD_3DVM);
   if (withFacades?.meta || withHires?.meta || withMeshes?.meta) sources.set(REF_LANDSD_3DVM_TEX.id, REF_LANDSD_3DVM_TEX);
   sources.set(REF_CEDD_DTM.id, REF_CEDD_DTM);
+  if (shopsMeta) {
+    sources.set(REF_CSDI_SHOP_LISTS.id, REF_CSDI_SHOP_LISTS);
+    if (shopsMeta.sources.includes('overture')) sources.set(REF_OVERTURE_PLACES.id, REF_OVERTURE_PLACES);
+  }
 
   const [lon, lat] = unproject(0, 0);
   const city: CityFile = {
@@ -144,11 +201,15 @@ export async function buildCity(opts: BuildOptions = {}): Promise<CityBuild> {
       sources: [...sources.values()],
       build: {
         pipelineVersion: PIPELINE_VERSION,
-        inputsDigest: sha256Hex(`overture ${snapshot.inputsDigest}\nlandsd ${gov.inputsDigest}`),
+        // R6：铺面快照与字形清单的摘要并进来（没有这一层时与以前逐字相同）
+        inputsDigest: sha256Hex(
+          `overture ${snapshot.inputsDigest}\nlandsd ${gov.inputsDigest}` + (shopSnap && shopsMeta ? `\nshops ${shopSnap.inputsDigest}\nsigns ${signsDigest}` : ''),
+        ),
       },
       ...(withFacades?.meta ? { facades: withFacades.meta } : {}),
       ...(withHires?.meta ? { hires: withHires.meta } : {}),
       ...(withMeshes?.meta ? { landmarkMeshes: withMeshes.meta } : {}),
+      ...(shopsMeta ? { shops: shopsMeta } : {}),
     },
     buildings,
     roads: roads.roads,
@@ -165,5 +226,9 @@ export async function buildCity(opts: BuildOptions = {}): Promise<CityBuild> {
     facades: withFacades?.stats ?? null,
     hires: withHires?.stats ?? null,
     landmarkMeshes: withMeshes?.stats ?? null,
+    shops: shops?.stats ?? null,
+    shopsDebug: shops?.debug ?? null,
+    extra,
+    glyphRequest: shops && opts.signGlyphsOnly ? glyphRequest(shops.names) : null,
   };
 }
