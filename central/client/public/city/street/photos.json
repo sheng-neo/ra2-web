@@ -4,10 +4,29 @@
   "photos": [
     {
       "file": "sp-247dvrc.webp",
-      "a": [-269.1, 413.3],
-      "b": [-257.0, 409.9],
+      "a": [
+        -269.1,
+        413.3
+      ],
+      "b": [
+        -257.0,
+        409.9
+      ],
       "h": 6.4,
       "credit": "HK SW Des Voeux Road Central night February 2021 SS2 04, Wikimedia Commons, CC BY-SA 4.0"
+    },
+    {
+      "file": "sp-loonkee.webp",
+      "a": [
+        -315.1,
+        425.6
+      ],
+      "b": [
+        -303.5,
+        422.5
+      ],
+      "h": 14.5,
+      "credit": "HK SW Des Voeux Road Central night February 2021 SS2 05, Wikimedia Commons, CC BY-SA 4.0"
     }
   ]
 }
