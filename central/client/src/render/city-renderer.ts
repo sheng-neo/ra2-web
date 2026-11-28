@@ -13,6 +13,7 @@ import { ChunkLayer } from './chunk-layer';
 import { buildGround } from './ground';
 import { RealLandmarks, buildLandmarkFallback, type LandmarkDebug } from './landmarks'; // [r5:landmarks]
 import { desktopAtlasRes } from './landmarks/format'; // [r45:fix]
+import { loadStreetPhotos } from './street-photos'; // [slice]
 import { buildRails, buildZoneOutlines } from './lines';
 import { createBuildingMaterial } from './materials/building';
 import { createRoadMaterial } from './materials/road';
@@ -153,6 +154,7 @@ export class CityRenderer {
       for (const o of objs) if (o) this.scene.add(o);
     };
 
+    void loadStreetPhotos((o) => this.scene.add(o), ground, facadeSrc?.base ?? 'city/'); // [slice] 街拍照片铺面（样板段）
     await step('生成建築', 0.72);
     const bld = buildCityBuildings(city, ground, getQuality().tier); // [r4:int] 雨篷网格（檐口贴照片）在街道建好后再建，见下
     this.buildingsUpdate = bld.update;
