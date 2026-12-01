@@ -31,7 +31,9 @@ export interface FacadeBudget {
 }
 
 /** 本包的显存份额（MB）。 */
-export const FACADE_SHARE_MB = { phone: 76.5, desktop: 87, low: 16.5 } as const;
+// [slice] 样板段的街拍照片铺面占用显存（render/street-photos.ts：手机 ≤ 8.5 MB、桌面 ≤ 11.7 MB、LOW ≤ 0.7 MB），
+// 手机与桌面各让出近景池 2 层（每层 5.33 MB）：76.5 → 65.8、87 → 76.3。
+export const FACADE_SHARE_MB = { phone: 65.8, desktop: 76.3, low: 16.5 } as const;
 const MAX_LAYERS = 12;
 const LOW_LAYERS = 2;
 const HIGH_NEAR_M = 900;

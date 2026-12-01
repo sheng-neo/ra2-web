@@ -13,7 +13,7 @@ import { ChunkLayer } from './chunk-layer';
 import { buildGround } from './ground';
 import { RealLandmarks, buildLandmarkFallback, type LandmarkDebug } from './landmarks'; // [r5:landmarks]
 import { desktopAtlasRes } from './landmarks/format'; // [r45:fix]
-import { loadStreetPhotos } from './street-photos'; // [slice]
+import { StreetPhotos, streetPhotoCaps } from './street-photos'; // [slice]
 import { buildRails, buildZoneOutlines } from './lines';
 import { createBuildingMaterial } from './materials/building';
 import { createRoadMaterial } from './materials/road';
@@ -154,7 +154,7 @@ export class CityRenderer {
       for (const o of objs) if (o) this.scene.add(o);
     };
 
-    this.streetPhotosBegin = () => void loadStreetPhotos((o) => this.scene.add(o), ground, facadeSrc?.base ?? 'city/'); // [slice] 街拍照片铺面（样板段），首帧之后才下载
+    this.streetPhotos = new StreetPhotos((o) => this.scene.add(o), ground, facadeSrc?.base ?? 'city/', streetPhotoCaps(this.quality.tier, this.mobile)); // [slice] 街拍照片铺面（样板段），首帧之后才下载
     await step('生成建築', 0.72);
     const bld = buildCityBuildings(city, ground, getQuality().tier); // [r4:int] 雨篷网格（檐口贴照片）在街道建好后再建，见下
     this.buildingsUpdate = bld.update;
@@ -240,6 +240,7 @@ export class CityRenderer {
     this.buildingsUpdate?.(this.camera);
     this.facades?.update(this.camera);
     this.landmarks?.update(this.camera); // [r5:landmarks]
+    this.streetPhotos?.update(this.camera.position, dt); // [slice]
     this.boats?.update(this.water, this.camera); // [r3:liveries] 视野外的船不画
     this.water?.update(this.renderer, this.scene, this.camera); // 平面反射须在主场景之前
     const t = Math.min(Math.max((viewDistance - 150) / 450, 0), 1);
@@ -307,12 +308,12 @@ export class CityRenderer {
     };
   }
 
-  private streetPhotosBegin: (() => void) | null = null; // [slice]
+  private streetPhotos: StreetPhotos | null = null; // [slice]
 
   /** 首帧画完：贴面开始流式下载（不算进首帧前的数据量）。 */
   facadesBegin(): void {
     this.facades?.begin();
-    this.streetPhotosBegin?.(); // [slice]
+    void this.streetPhotos?.begin(); // [slice]
     this.landmarks?.begin(); // [r5:landmarks] 地标真实外观也在首帧之后才下载
   }
 

@@ -6,10 +6,10 @@ const MB = 1024 * 1024;
 describe('facadeBudget', () => {
   it('近景层数 = 份额减远景后放得下的层数（2–12 层）；LOW 半分辨率远景 + 2 层近景池（80 m 内）', () => {
     const far = farBytes(2048, 2048);
-    // 远景 2048 × 2048 RGBA ≈ 21.3 MB：手机 (76.5 − 21.3) / 5.33 → 10 层，桌面 (87 − 21.3) / 5.33 → 12 层
-    expect(facadeBudget('high', true, far, 1024)).toEqual({ nearLayers: 10, hiresLayers: 0, far: 'full', nearMaxM: 900 });
-    expect(facadeBudget('high', false, far, 1024)).toEqual({ nearLayers: 12, hiresLayers: 0, far: 'full', nearMaxM: 900 });
-    expect(facadeBudget('high', true, farBytes(2048, 2816), 1024).nearLayers).toBe(8);
+    // 远景 2048 × 2048 RGBA ≈ 21.3 MB：手机 (65.8 − 21.3) / 5.33 → 8 层，桌面 (76.3 − 21.3) / 5.33 → 10 层（样板段街拍照片让出各 2 层）
+    expect(facadeBudget('high', true, far, 1024)).toEqual({ nearLayers: 8, hiresLayers: 0, far: 'full', nearMaxM: 900 });
+    expect(facadeBudget('high', false, far, 1024)).toEqual({ nearLayers: 10, hiresLayers: 0, far: 'full', nearMaxM: 900 });
+    expect(facadeBudget('high', true, farBytes(2048, 2816), 1024).nearLayers).toBe(6);
     expect(facadeBudget('high', true, 200 * MB, 1024).nearLayers).toBe(2);
     expect(facadeBudget('low', true, far, 1024)).toEqual({ nearLayers: 2, hiresLayers: 0, far: 'low', nearMaxM: 80 });
     // LOW 远景太大时近景池让出（不低于 0 层）
