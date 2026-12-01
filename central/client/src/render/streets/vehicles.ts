@@ -21,15 +21,22 @@
  * 字（营运商字样、目的地、路线号、车队编号、广告字）只在近处画（HIGH 60 m、LOW 30 m），更远只剩涂装色块（300 m 外仍是对的颜色）。
  * 字形来自共用图集 liveries/atlas.ts（'liveries:atlas'，≈ 1.3 MB）。
  * 几何局部坐标：车头朝 +x，y 向上，z 为车宽方向（左 = −z，香港上落客的一侧）。
+ *
+ * [models:veh] 模型一轮：HIGH 档首帧之后载入 Blender 烘焙的车身模型（vehicle-models/，双层巴士、小巴、的士、私家车、MPV、客货车各有近 / 远两级），
+ * 相机 42 m 内画近模型、170 m 内画远模型（逐车视锥剔除），更远、模型没到 / 载入失败、LOW 档仍是本文件的方盒车身——
+ * 所以方盒的几何与着色器原样保留。车型、涂装、车队编号、路线的分配（vehicleLook）两条路共用。
  */
 import {
   BufferAttribute,
   Color,
+  Frustum, // [models:veh]
+  Group, // [models:veh]
   InstancedBufferAttribute,
   InstancedMesh,
   Matrix4,
   Quaternion,
   ShaderMaterial,
+  Sphere, // [models:veh]
   Vector3,
   type BufferGeometry,
   type Camera,
@@ -328,26 +335,8 @@ export const LIVERY_HEX = {
   taxiFront: '#323232',
 } as const;
 
-const VEHICLE_FRAG = /* glsl */ `
-${GLSL_SHARED_PARS}
-${GLSL_HAZE}
-${GLSL_CITY_LIGHT}
-${liveryAtlasGlsl()}
-uniform float uWarmth;
-uniform float uTextFar;
-uniform vec3 uAmber;
-varying vec3 vAlb;
-varying vec3 vEm;
-varying float vPart;
-varying vec3 vN;
-varying vec3 vWorld;
-varying vec3 vLocal;
-varying vec4 vAcc;
-varying vec3 vBody;
-varying vec3 vLN;
-varying float vVariant;
-varying vec3 vLamp;
-varying vec4 vTxt;
+/** [models:veh] 涂装 / 显示屏的片元函数（要求外面已声明 vTxt、uTime、livTex 等）：模型车身的着色器（vehicle-models/road-models.ts）也用。 */
+export const VEHICLE_FRAG_HELPERS = /* glsl */ `
 float hashV(vec2 p) {
   vec3 p3 = fract(vec3(p.xyx) * 0.1031);
   p3 += dot(p3, p3.yzx + 33.33);
@@ -417,6 +406,29 @@ vec3 deckerColour(float scheme, vec3 p, vec3 ln) {
   vec3 c = mix(CB_BLUE, CB_RED, smoothstep(edge - aa, edge + aa, f));
   return mix(c, CB_YELLOW, smoothstep(edge + CB_STRIPE - aa, edge + CB_STRIPE + aa, f));
 }
+`;
+
+const VEHICLE_FRAG = /* glsl */ `
+${GLSL_SHARED_PARS}
+${GLSL_HAZE}
+${GLSL_CITY_LIGHT}
+${liveryAtlasGlsl()}
+uniform float uWarmth;
+uniform float uTextFar;
+uniform vec3 uAmber;
+varying vec3 vAlb;
+varying vec3 vEm;
+varying float vPart;
+varying vec3 vN;
+varying vec3 vWorld;
+varying vec3 vLocal;
+varying vec4 vAcc;
+varying vec3 vBody;
+varying vec3 vLN;
+varying float vVariant;
+varying vec3 vLamp;
+varying vec4 vTxt;
+${VEHICLE_FRAG_HELPERS}
 void main() {
   vec3 n = normalize(vN);
   vec3 V = normalize(cameraPosition - vWorld);
@@ -665,8 +677,32 @@ void main() {
 }
 `;
 
-function vehicleMaterial(atlas: Texture | null, textFarM: number): ShaderMaterial {
+/** [models:veh] 涂装色等 #define（程序车身与模型车身共用）。 */
+export function liveryDefines(): Record<string, string> {
   const H = LIVERY_HEX;
+  return {
+    CB_YELLOW: c3(H.cbYellow),
+    CB_SKIRT: CITYBUS_BLOCK.skirt.toFixed(4),
+    CB_ROOF: CITYBUS_BLOCK.roof.toFixed(4),
+    CB_STRIPE: (CITYBUS_BLOCK.stripeM / DECKER.L).toFixed(5),
+    CB_BLUE: c3(H.cbBlue),
+    CB_RED: c3(H.cbRed),
+    CB_NAVY: c3(H.cbNavy),
+    KMB_RED: c3(H.kmbRed),
+    KMB_GOLD: c3(H.kmbGold),
+    KMB_SILVER: c3(H.kmbSilver),
+    WINDOW_BLACK: c3(H.windowBlack),
+    MINI_CREAM: c3(H.miniCream),
+    GMB_GREEN: c3(H.gmbGreen),
+    RMB_MAROON: c3(H.rmbMaroon),
+    TAXI_RED: c3(H.taxiRed),
+    TAXI_SILVER: c3(H.taxiSilver),
+    TAXI_FRONT: c3(H.taxiFront),
+    TAXI_RED_LIT: f3(lightV3('#ff2a2a', 0.55)),
+  };
+}
+
+function vehicleMaterial(atlas: Texture | null, textFarM: number): ShaderMaterial {
   const mpvSign = [signX(MPV), MPV.roof - 0.02, 0];
   return new ShaderMaterial({
     uniforms: {
@@ -679,24 +715,7 @@ function vehicleMaterial(atlas: Texture | null, textFarM: number): ShaderMateria
       uAmber: { value: lightColour('#e8ab36') },
     },
     defines: {
-      CB_YELLOW: c3(H.cbYellow),
-      CB_SKIRT: CITYBUS_BLOCK.skirt.toFixed(4),
-      CB_ROOF: CITYBUS_BLOCK.roof.toFixed(4),
-      CB_STRIPE: (CITYBUS_BLOCK.stripeM / DECKER.L).toFixed(5),
-      CB_BLUE: c3(H.cbBlue),
-      CB_RED: c3(H.cbRed),
-      CB_NAVY: c3(H.cbNavy),
-      KMB_RED: c3(H.kmbRed),
-      KMB_GOLD: c3(H.kmbGold),
-      KMB_SILVER: c3(H.kmbSilver),
-      WINDOW_BLACK: c3(H.windowBlack),
-      MINI_CREAM: c3(H.miniCream),
-      GMB_GREEN: c3(H.gmbGreen),
-      RMB_MAROON: c3(H.rmbMaroon),
-      TAXI_RED: c3(H.taxiRed),
-      TAXI_SILVER: c3(H.taxiSilver),
-      TAXI_FRONT: c3(H.taxiFront),
-      TAXI_RED_LIT: f3(lightV3('#ff2a2a', 0.55)),
+      ...liveryDefines(),
       TAXI_BELT: (MPV.belt - 0.1).toFixed(3),
       TAXI_SIGN: f3(mpvSign),
       DECKER_SIGN_WH: `vec2(${DECKER.sign.w.toFixed(3)}, ${DECKER.sign.h.toFixed(3)})`,
@@ -763,7 +782,8 @@ export function textAttr(f: FleetLook): [number, number, number, number] {
 }
 
 /** 车辆实例（一个 InstancedMesh）+ 实例属性。 */
-function instanced(geo: BufferGeometry, capacity: number, name: string, material: ShaderMaterial) {
+export type InstancedSet = ReturnType<typeof instanced>; // [models:veh]
+export function instanced(geo: BufferGeometry, capacity: number, name: string, material: ShaderMaterial) {
   const body = new InstancedBufferAttribute(new Float32Array(capacity * 3), 3);
   const acc = new InstancedBufferAttribute(new Float32Array(capacity * 4), 4);
   const vari = new InstancedBufferAttribute(new Float32Array(capacity * 4), 4);
@@ -777,6 +797,20 @@ function instanced(geo: BufferGeometry, capacity: number, name: string, material
   mesh.count = 0;
   mesh.frustumCulled = false;
   return { mesh, body, acc, vari, txt };
+}
+
+/** [models:veh] 一种车型的模型：近 / 远两级实例网格与它的尺寸（车灯光点用）。 */
+export interface KindModel {
+  near: InstancedSet;
+  far: InstancedSet;
+  nearM: number;
+  farM: number;
+  /** 车头 / 车尾离中心（m）、头灯与尾灯的高与横向位置。 */
+  half: number;
+  headY: number;
+  headZ: number;
+  tailY: number;
+  tailZ: number;
 }
 
 export interface VehiclePose {
@@ -861,6 +895,26 @@ export class VehicleRenderer {
     this.buses = this.busAttr.mesh;
   }
 
+  /** [models:veh] 换上 Blender 模型（vehicle-models/loader.ts 载入后调用；见 vehicle-models/road-models.ts）。 */
+  /** [models:veh] 模型网格的容器（空的时候不占 draw call）；各车型的模型（下标 = VehicleKind）。 */
+  readonly models = new Group();
+  private kindModels: (KindModel | undefined)[] = [];
+  private modelSets: InstancedSet[] = [];
+  private readonly frustum = new Frustum();
+  private readonly pv = new Matrix4();
+  private readonly sphere = new Sphere();
+
+  /** [models:veh] 换上 Blender 模型：相机 nearM 内画近模型、farM 内画远模型，更远（或实例数超出模型容量）仍画原来的方盒。 */
+  setKindModels(list: (KindModel | undefined)[]): void {
+    this.kindModels = list;
+    this.modelSets = [];
+    for (const m of list) {
+      if (!m) continue;
+      this.models.add(m.near.mesh, m.far.mesh);
+      this.modelSets.push(m.near, m.far);
+    }
+  }
+
   /** 开场停在站上的巴士挂该站真实停靠的路线（liveries/fleet.ts busStopHints）。 */
   setStopHints(hints: Map<number, StopHint>): void {
     this.hints = hints;
@@ -876,18 +930,42 @@ export class VehicleRenderer {
     let li = start;
     const cam = camera.position;
     const body2 = bodyM * bodyM;
+    // [models:veh] 模型车身逐车做视锥剔除（方盒照旧不剔）
+    const km = this.kindModels;
+    const used = this.modelSets;
+    if (used.length) {
+      camera.updateMatrixWorld();
+      this.pv.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+      this.frustum.setFromProjectionMatrix(this.pv);
+      for (const a of used) a.mesh.count = 0;
+    }
     for (const v of poses) {
       const bus = v.kind === VehicleKind.Bus || v.kind === VehicleKind.Minibus;
-      const a = bus ? this.busAttr : this.carAttr;
+      let a = bus ? this.busAttr : this.carAttr;
+      const model = km[v.kind]; // [models:veh]
       // 车身只画相机 bodyM 米内的（更远的车只是几个像素，靠车灯光点就够）：三角形不随车数线性涨
       const ddx = v.x - cam.x;
       const ddy = v.y - cam.y;
       const ddz = v.z - cam.z;
-      const nearBody = ddx * ddx + ddy * ddy + ddz * ddz < body2;
-      const idx = nearBody ? (bus ? nb++ : nc++) : a.mesh.instanceMatrix.count;
+      const d2 = ddx * ddx + ddy * ddy + ddz * ddz;
+      const nearBody = d2 < body2;
+      // [models:veh] 模型范围内：近 / 远模型（容量满了退回方盒）；视野外的不画
+      let set: InstancedSet | null = null;
+      let culled = false;
+      if (model && d2 < model.farM * model.farM) {
+        const s = d2 < model.nearM * model.nearM ? model.near : model.far;
+        if (s.mesh.count < s.mesh.instanceMatrix.count) {
+          this.sphere.center.set(v.x, v.y + 1.2, v.z);
+          this.sphere.radius = model.half + 1.6;
+          if (this.frustum.intersectsSphere(this.sphere)) set = s;
+          else culled = true;
+        }
+      }
+      if (set) a = set;
+      const idx = culled ? a.mesh.instanceMatrix.count : set ? set.mesh.count++ : nearBody ? (bus ? nb++ : nc++) : a.mesh.instanceMatrix.count;
       if (idx < a.mesh.instanceMatrix.count) {
         this.q.setFromAxisAngle(this.up, Math.atan2(-v.hz, v.hx));
-        this.m.compose(this.p.set(v.x, v.y, v.z), this.q, v.kind === VehicleKind.Taxi ? this.taxiScale : this.one);
+        this.m.compose(this.p.set(v.x, v.y, v.z), this.q, v.kind === VehicleKind.Taxi && !set ? this.taxiScale : this.one);
         a.mesh.setMatrixAt(idx, this.m);
         const L = this.lookOf(v.kind, v.seed).v;
         a.body.setXYZ(idx, L[0]!, L[1]!, L[2]!);
@@ -905,7 +983,7 @@ export class VehicleRenderer {
       }
       // 车灯：朝向相机的一端亮
       const k = v.kind;
-      const half = HALF_LEN[k] ?? 2.3;
+      const half = model ? model.half : (HALF_LEN[k] ?? 2.3); // [models:veh] 模型车的灯位取模型的尺寸
       const dx = cam.x - v.x;
       const dz = cam.z - v.z;
       const dl = Math.hypot(dx, dz) || 1;
@@ -914,16 +992,19 @@ export class VehicleRenderer {
       const tailK = 0.1 + 0.9 * smooth(-0.25, 0.6, -facing);
       const sx = -v.hz;
       const sz = v.hx;
-      const hw = HALF_W[k] ?? 0.7;
+      const hw = model ? model.headZ : (HALF_W[k] ?? 0.7);
+      const tw = model ? model.tailZ : hw - 0.05;
+      const headY = model ? model.headY : (HEAD_Y[k] ?? 0.7);
+      const tailY = model ? model.tailY : (TAIL_Y[k] ?? 0.85);
       for (let side = -1; side <= 1; side += 2) {
         // 头灯光点：复审修正——原来半径 12 cm，的士近看是两块大白圆盘；巴士 9 cm、其余 6 cm
-        lights.setXYZ(li++, v.x + v.hx * half + sx * hw * side, v.y + (HEAD_Y[k] ?? 0.7), v.z + v.hz * half + sz * hw * side, HEAD_COLOUR, 8 * headK, k === 2 ? 0.09 : 0.06);
+        lights.setXYZ(li++, v.x + v.hx * half + sx * hw * side, v.y + headY, v.z + v.hz * half + sz * hw * side, HEAD_COLOUR, 8 * headK, k === 2 ? 0.09 : 0.06);
         // 尾灯光点：小而不刺眼（原来 1.8–3、半径 10 cm，近看是两团粉红大圆盘）
         lights.setXYZ(
           li++,
-          v.x - v.hx * half + sx * (hw - 0.05) * side,
-          v.y + (TAIL_Y[k] ?? 0.85),
-          v.z - v.hz * half + sz * (hw - 0.05) * side,
+          v.x - v.hx * half + sx * tw * side,
+          v.y + tailY,
+          v.z - v.hz * half + sz * tw * side,
           TAIL_COLOUR,
           (v.brake ? 2.2 : 1.2) * tailK,
           0.07,
@@ -936,6 +1017,15 @@ export class VehicleRenderer {
     ] as const) {
       a.mesh.count = Math.min(n, a.mesh.instanceMatrix.count);
       a.mesh.visible = a.mesh.count > 0;
+      a.mesh.instanceMatrix.needsUpdate = true;
+      a.body.needsUpdate = true;
+      a.acc.needsUpdate = true;
+      a.vari.needsUpdate = true;
+      a.txt.needsUpdate = true;
+    }
+    for (const a of used) { // [models:veh]
+      a.mesh.visible = a.mesh.count > 0;
+      if (!a.mesh.visible) continue;
       a.mesh.instanceMatrix.needsUpdate = true;
       a.body.needsUpdate = true;
       a.acc.needsUpdate = true;

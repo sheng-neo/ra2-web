@@ -6,9 +6,13 @@
  *   HIGH：LOD0 < 180 m、LOD1 < 2.5 km；LOW：LOD0 < 80 m、LOD1 < 1.2 km。CPU 逐车做视锥剔除。
  * - 敏感区：站岛、线杆不进区（布置时排除）；电车本身沿真实路轨跑，不经过敏感区。
  * - 调试钩子：debugCars()（main.ts 挂到 window.__central.trams）；打铃事件 drainBells()（音频用）；跟车 ridePose()。
+ * - [models:veh] HIGH 档首帧之后载入 Blender 烘焙的电车模型（vehicle-models/，10.3 × 1.98 m 的真实车身、真窗洞、集电杆）：
+ *   55 m 内近模型、到 180 m 远模型，更远仍是 LOD1 方盒；上层内景（搭电车）换成模型内景。模型没到 / 载入失败 / LOW 档沿用原来的程序车身。
+ *   行车、避让用的车身尺寸（tram/body.ts TRAM_LEN_M 8.7 × TRAM_W_M 2.35）不变。
  */
 import {
   Frustum,
+  Group, // [models:veh]
   InstancedBufferAttribute,
   InstancedMesh,
   Matrix4,
@@ -16,8 +20,10 @@ import {
   Quaternion,
   Sphere,
   Vector3,
+  type BufferGeometry, // [models:veh]
   type Camera,
   type Object3D,
+  type ShaderMaterial, // [models:veh]
 } from 'three';
 import type { CityFile } from '@central/data';
 import { simToThree, threeToSim } from '../../coords';
@@ -141,6 +147,26 @@ export const RIDE_EYE_M = 3.8;
 /** 每车光点：车头中线头灯 + 车尾两角红灯 + 车尾观者左侧的红灯（R3：照片 01–03 只有一盏头灯）。 */ // [r3:liveries]
 const LIGHTS_PER_CAR = 4;
 
+/** [models:veh] Blender 烘焙的电车模型（vehicle-models/loader.ts 载入后交给 TramSystem.useModels）。 */
+export interface TramModelSet {
+  near: BufferGeometry;
+  far: BufferGeometry;
+  /** 上层车厢内景（prop-material 的属性；原点 = 搭车眼点）。 */
+  interior: BufferGeometry | null;
+  material: ShaderMaterial;
+  /** 近模型画到多远（m）；再远到原 LOD0 的距离画远模型，更远仍是原来的方盒 LOD1。 */
+  nearM: number;
+  /** 车头最前端离车身中心（m）、头灯高、角灯高与横向位置、叠灯高与横向位置。 */
+  halfLen: number;
+  lampY: number;
+  clusterY: number;
+  clusterZ: number;
+  stackY: number;
+  stackZ: number;
+  /** 搭车眼点在车身中心前方多少米。 */
+  eyeX: number;
+}
+
 class TramLod {
   readonly mesh: InstancedMesh;
   readonly col0: InstancedBufferAttribute;
@@ -150,8 +176,7 @@ class TramLod {
   readonly meta2: InstancedBufferAttribute; // [r3:liveries]
   readonly st: InstancedBufferAttribute;
   n = 0;
-  constructor(lod: 0 | 1, cap: number, material: ReturnType<typeof createTramMaterial>) {
-    const geo = tramGeometry({ lod });
+  constructor(geo: BufferGeometry, cap: number, material: ShaderMaterial, name: string) { // [models:veh] 几何由调用方给
     const mk = (k: number) => new InstancedBufferAttribute(new Float32Array(cap * k), k);
     this.col0 = mk(3);
     this.col1 = mk(3);
@@ -166,12 +191,13 @@ class TramLod {
     geo.setAttribute('iMeta2', this.meta2); // [r3:liveries]
     geo.setAttribute('iState', this.st);
     this.mesh = new InstancedMesh(geo, material, cap);
-    this.mesh.name = lod === 0 ? 'trams-near' : 'trams-far';
+    this.mesh.name = name;
     this.mesh.count = 0;
     this.mesh.frustumCulled = false;
   }
   commit(): void {
     this.mesh.count = this.n;
+    this.mesh.visible = this.n > 0; // [models:veh]
     this.mesh.instanceMatrix.needsUpdate = true;
     for (const a of [this.col0, this.col1, this.col2, this.meta, this.meta2, this.st]) a.needsUpdate = true; // [r3:liveries]
   }
@@ -253,8 +279,8 @@ export class TramSystem {
     this.carPos = new Float32Array(this.cars.length * 4);
     const material = createTramMaterial(destAtlasTexture(), high ? 60 : 30); // [r3:liveries] 字只在 60 m（LOW 30 m）内画
     const cap = Math.max(this.cars.length, 1);
-    this.lods = [new TramLod(0, cap, material), new TramLod(1, cap, material)];
-    this.objects.push(this.lods[0].mesh, this.lods[1].mesh);
+    this.lods = [new TramLod(tramGeometry({ lod: 0 }), cap, material, 'trams-near'), new TramLod(tramGeometry({ lod: 1 }), cap, material, 'trams-far')];
+    this.objects.push(this.lods[0].mesh, this.lods[1].mesh, this.modelGroup); // [models:veh] 模型网格载入后挂在 modelGroup 下
 
     // 轨道板（HIGH 4 m 一站、LOW 8 m）
     const bed = buildTrackBed(this.routes, this.lampField, { step: high ? 4 : 8 }, (x, y) => surface(x * 10, y * 10) / 10, branchRails(city, this.routes));
@@ -301,6 +327,23 @@ export class TramSystem {
   }
 
   private readonly cab: Mesh;
+  /** [models:veh] 模型网格的容器（空的时候不占 draw call）与载入后的模型。 */
+  private readonly modelGroup = new Group();
+  private model: (TramModelSet & { lods: [TramLod, TramLod] }) | null = null;
+
+  /** [models:veh] 换上 Blender 模型：近处（nearM 内）近模型、到原 LOD0 的距离远模型、更远仍是方盒 LOD1；上层内景换成模型内景。 */
+  useModels(set: TramModelSet): void {
+    const cap = Math.max(this.cars.length, 1);
+    const lods: [TramLod, TramLod] = [new TramLod(set.near, cap, set.material, 'tram-model-near'), new TramLod(set.far, cap, set.material, 'tram-model-far')];
+    this.modelGroup.add(lods[0].mesh, lods[1].mesh);
+    this.model = { ...set, lods };
+    if (set.interior) this.cab.geometry = set.interior;
+  }
+
+  /** [models:veh] 是否已换上模型（调试 / 冒烟用）。 */
+  get hasModels(): boolean {
+    return this.model !== null;
+  }
   /** R4：搭电车的车身晃动（俯仰、侧倾、起伏）。 */
   readonly motion = new RideMotion();
   /** R4：最近一次 ridePose 的眼点（three）与轨顶高（mPD）。 */
@@ -347,8 +390,10 @@ export class TramSystem {
     const near = this.high ? 180 : 80;
     const far = this.high ? 2500 : 1200;
     const [l0, l1] = this.lods;
+    const model = this.model; // [models:veh]
     l0.n = 0;
     l1.n = 0;
+    if (model) model.lods[0].n = model.lods[1].n = 0; // [models:veh]
     let li = start;
     const pose = this.pose;
     const v = this.v3;
@@ -394,7 +439,7 @@ export class TramSystem {
       const dist = Math.hypot(cam.x - x, cam.y - y - 2, cam.z - z);
       if (dist > far) continue;
       this.sphere.center.set(x, y + 2.3, z);
-      this.sphere.radius = 5.6;
+      this.sphere.radius = 6.4; // [models:veh] 模型车身 10.3 m
       const visible = this.frustum.intersectsSphere(this.sphere);
       // 车灯（R3）：车头中线一盏头灯；车尾两角红灯 + 观者左侧红灯；朝向相机才亮（从车后看不到头灯） // [r3:liveries]
       const fx = cam.x - x;
@@ -405,15 +450,19 @@ export class TramSystem {
       // 右手方向（three）：(−hz, 0, hx)
       const rx = -hz;
       const rz = hx;
-      const half = TRAM_HALF_SIDE_M + TRAM_BULGE_M + 0.04; // [r3:liveries]
-      lights.setXYZ(li++, x + hx * half, y + LAMP_Y_M, z + hz * half, HEAD, 8 * headK, 0.11); // [r3:liveries]
+      // [models:veh] 模型车身的灯位取模型自带的尺寸（方盒 LOD1 只在 180 m 外，差的那点看不出）
+      const half = (model ? model.halfLen : TRAM_HALF_SIDE_M + TRAM_BULGE_M) + 0.04; // [r3:liveries]
+      const clusterZ = model ? model.clusterZ : CLUSTER_Z_M[2]!;
+      const stackZ = model ? model.stackZ : STACK_Z_M;
+      const back = half - (model ? 0.12 : 0.2);
+      lights.setXYZ(li++, x + hx * half, y + (model ? model.lampY : LAMP_Y_M), z + hz * half, HEAD, 8 * headK, 0.11); // [r3:liveries]
       for (let side = -1; side <= 1; side += 2) { // [r3:liveries]
-        const lx = side * CLUSTER_Z_M[2]!; // [r3:liveries]
-        lights.setXYZ(li++, x - hx * (half - 0.2) + rx * lx, y + CLUSTER_Y_M, z - hz * (half - 0.2) + rz * lx, TAIL, 1.8 * tailK, 0.05); // [r3:liveries]
+        const lx = side * clusterZ; // [r3:liveries]
+        lights.setXYZ(li++, x - hx * back + rx * lx, y + (model ? model.clusterY : CLUSTER_Y_M), z - hz * back + rz * lx, TAIL, 1.8 * tailK, 0.05); // [r3:liveries]
       } // [r3:liveries]
-      lights.setXYZ(li++, x - hx * (half - 0.2) - rx * STACK_Z_M, y + STACK_Y_M[0], z - hz * (half - 0.2) - rz * STACK_Z_M, TAIL, 1.4 * tailK, 0.045); // [r3:liveries]
+      lights.setXYZ(li++, x - hx * back - rx * stackZ, y + (model ? model.stackY : STACK_Y_M[0]), z - hz * back - rz * stackZ, TAIL, 1.4 * tailK, 0.045); // [r3:liveries]
       if (!visible) continue;
-      const lod = dist < near ? l0 : l1;
+      const lod = model ? (dist < model.nearM ? model.lods[0] : dist < near ? model.lods[1] : l1) : dist < near ? l0 : l1; // [models:veh]
       const k = lod.n++;
       this.q.setFromAxisAngle(this.up, Math.atan2(-hz, hx));
       this.m.compose(this.p.set(x, y, z), this.q, this.one);
@@ -433,6 +482,7 @@ export class TramSystem {
     }
     l0.commit();
     l1.commit();
+    if (model) for (const l of model.lods) l.commit(); // [models:veh]
     this.lastT = t;
     return li;
   }
@@ -614,7 +664,7 @@ export class TramSystem {
     const d = this.d3;
     simToThree(this.pose.x, this.pose.y, this.pose.z, v, 0, 1);
     simToThree(this.pose.hx, this.pose.hy, 0, d, 0, 1);
-    const fwd = TRAM_HALF_SIDE_M + 0.35 - 0.6;
+    const fwd = this.model?.interior ? this.model.eyeX : TRAM_HALF_SIDE_M + 0.35 - 0.6; // [models:veh] 模型内景按模型的眼点
     const m = this.motion;
     eye.set(v[0]! + d[0]! * fwd, v[1]! + RIDE_EYE_M + m.lift, v[2]! + d[2]! * fwd);
     this.lastEye.copy(eye);

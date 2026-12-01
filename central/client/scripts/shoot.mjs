@@ -77,6 +77,8 @@ const MAX_DATA_BYTES = 2.5 * 1024 * 1024;
 const isFacade = (url) => url.includes('/city/facades/') || url.includes('/city/landmarks/');
 /** [r6:data] R6 招牌文字副文件与字形图集（city/signs/）：同样首帧之后才取，不计入首帧前的下载。 */
 const isSigns = (url) => url.includes('/city/signs/');
+/** [models:veh] 车辆 / 行人模型（city/models/）：同样首帧之后才取，不计入首帧前的下载。 */
+const isModels = (url) => url.includes('/city/models/');
 /** 产物挂载的子路径（与 Dockerfile 一致）。 */
 const MOUNT = '/central';
 
@@ -505,11 +507,11 @@ async function run() {
         const loadMs = Date.now() - t0;
         const done = await Promise.all(sizes);
         const totalBytes = done.reduce((n, s) => n + s.bytes, 0);
-        const dataBytes = done.filter((s) => s.url.includes('/city/') && !isFacade(s.url) && !isSigns(s.url)).reduce((n, s) => n + s.bytes, 0); // [r6:data]
+        const dataBytes = done.filter((s) => s.url.includes('/city/') && !isFacade(s.url) && !isSigns(s.url) && !isModels(s.url)).reduce((n, s) => n + s.bytes, 0); // [r6:data] [models:veh]
         if (dataBytes > MAX_DATA_BYTES) failures.push(`${tag}: 地圖數據下載 ${dataBytes} B > ${MAX_DATA_BYTES}`);
         // 流式数据（贴面、地标）只能在首帧之后请求：否则上面按网址排除就漏算了首帧前的下载
         const early = await page.evaluate(
-          `performance.getEntriesByType('resource').filter((e) => (e.name.includes('/city/facades/') || e.name.includes('/city/landmarks/') || e.name.includes('/city/signs/')) && !(e.startTime >= window.__readyAt)).map((e) => e.name)`, // [r6:data] 招牌文件同样首帧之后才取
+          `performance.getEntriesByType('resource').filter((e) => (e.name.includes('/city/facades/') || e.name.includes('/city/landmarks/') || e.name.includes('/city/signs/') || e.name.includes('/city/models/')) && !(e.startTime >= window.__readyAt)).map((e) => e.name)`, // [r6:data] 招牌文件同样首帧之后才取
         );
         if (early.length) failures.push(`${tag}: 首幀前就請求了流式數據 ${early.length} 個（${early.slice(0, 3).join(', ')}）`);
         // 等加载层淡出

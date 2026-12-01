@@ -23,10 +23,28 @@ import { linearRGB } from '../prop-geometry';
 
 const v3 = (c: readonly number[]) => `vec3(${c.map((x) => x.toFixed(4)).join(', ')})`;
 
-const VERT = /* glsl */ `
+/** [models:veh] 顶点着色器里随几何来源不同的几段（程序车身读 aAlb / aZWE；模型车身读 aCol / aData，见 vehicle-models/tram-model.ts）。 */
+export interface TramVertParts {
+  /** 顶点属性与额外 varying 的声明。 */
+  decl: string;
+  /** 分区、展开坐标的表达式。 */
+  zone: string;
+  wrap: string;
+  /** 拉绳在车尾车顶的挂点（vec3 表达式）。 */
+  anchor: string;
+  /** 写 vAlb / vEm（及额外 varying）的语句。 */
+  out: string;
+}
+const PROC_VERT: TramVertParts = {
+  decl: 'attribute vec3 aAlb;\nattribute vec3 aZWE;',
+  zone: 'aZWE.x',
+  wrap: 'aZWE.y',
+  anchor: 'vec3(-4.15, 4.47, 0.0)',
+  out: 'vAlb = aAlb;\nvEm = aAlb * aZWE.z;',
+};
+export const tramVertexShader = (v: TramVertParts = PROC_VERT): string => /* glsl */ `
 ${GLSL_SHARED_PARS}
-attribute vec3 aAlb;
-attribute vec3 aZWE;
+${v.decl}
 attribute vec3 iCol0;
 attribute vec3 iCol1;
 attribute vec3 iCol2;
@@ -52,7 +70,7 @@ void main() {
   mat4 m = modelMatrix * instanceMatrix;
   vec3 p = position;
   vec3 n = normal;
-  float aZone = aZWE.x;
+  float aZone = ${v.zone};
   mat3 R0 = mat3(m);
   if (aZone > 6.5) {
     // 拉绳：车尾车顶的挂钩 → 杆头（随杆俯仰、偏转），中段下垂；朝相机展开、至少约 0.5 像素宽
@@ -61,7 +79,7 @@ void main() {
     float sy = sin(iState.z);
     vec3 d0 = vec3(cos(a), sin(a), 0.0) * ${(POLE_LEN_M - 0.15).toFixed(2)};
     vec3 tip = uPivot + vec3(d0.x * cy + d0.z * sy, d0.y, -d0.x * sy + d0.z * cy);
-    vec3 anchor = vec3(-4.15, 4.47, 0.0);
+    vec3 anchor = ${v.anchor};
     float t = p.x;
     vec3 q = mix(anchor, tip, t);
     q.y -= sin(t * 3.14159265) * 0.18;
@@ -100,8 +118,7 @@ void main() {
   vN = normalize(R * n);
   // 相机在车身局部坐标里的位置（实例矩阵 = 旋转 + 平移）
   vCamL = transpose(R) * (cameraPosition - m[3].xyz);
-  vAlb = aAlb;
-  vEm = aAlb * aZWE.z;
+  ${v.out}
   vC0 = iCol0;
   vC1 = iCol1;
   vC2 = iCol2;
@@ -109,38 +126,13 @@ void main() {
   vMeta2 = iMeta2;
   vState = iState;
   vZone = aZone;
-  vWrap = aZWE.y;
+  vWrap = ${v.wrap};
   gl_Position = projectionMatrix * viewMatrix * world;
 }
 `;
 
-const FRAG = /* glsl */ `
-${GLSL_SHARED_PARS}
-${GLSL_HAZE}
-${GLSL_CITY_LIGHT}
-${liveryAtlasGlsl()}
-uniform vec3 uTube;
-uniform vec3 uTubeLow;
-uniform float uTextFar;
-uniform vec3 uLed;
-uniform vec3 uDestLed;
-uniform vec3 uSodium;
-uniform float uWarmth;
-varying vec3 vLocal;
-varying vec3 vWorld;
-varying vec3 vN;
-varying vec3 vCamL;
-varying vec3 vAlb;
-varying vec3 vEm;
-varying vec3 vC0;
-varying vec3 vC1;
-varying vec3 vC2;
-varying vec4 vMeta;
-varying vec4 vMeta2;
-varying vec4 vState;
-varying float vZone;
-varying float vWrap;
-
+/** [models:veh] 车厢内景（interior mapping）与小工具函数：要求外面已声明 uniform vec3 uTube、uTubeLow；路上车辆的模型着色器也用。 */
+export const TRAM_INTERIOR_GLSL = /* glsl */ `
 float hash12(vec2 p) {
   vec3 p3 = fract(vec3(p.xyx) * 0.1031);
   p3 += dot(p3, p3.yzx + 33.33);
@@ -169,13 +161,31 @@ float hitSphere(vec3 ro, vec3 rd, vec3 c, float r) {
 }
 
 // ---- 车厢内部（interior mapping）：p = 玻璃上的点，d = 视线方向（朝车内），返回出射亮度（线性）----
+// [models:veh] 车厢尺寸（缺省 = R2 程序车身；模型车身在 defines 里给）：半长、半宽、座位起点 x、座位最远 |x|、横向比例
+#ifndef SAL_HL
+#define SAL_HL 4.2
+#define SAL_HW 1.1
+#define SAL_X0 -4.0
+#define SAL_XMAX 3.75
+#define SAL_ZK 1.0
+#endif
+// [models:veh] 两层的地板 / 天花高、窗带高；下层是否也是横排座（巴士）；有没有站着的人；座椅靠背颜色、亮度倍率
+#ifndef SAL_UP
+#define SAL_UP vec4(2.58, 4.26, 3.45, 4.16)
+#define SAL_LO vec4(0.62, 2.47, 1.62, 2.38)
+#define SAL_LO_ROWS false
+#define SAL_STAND true
+#define SAL_SEAT_C vec3(0.105, 0.111, 0.12)
+#endif
 vec3 interior(vec3 p, vec3 d, bool upper, float seed, bool detail) {
   // R3：上层冷白、较亮（#9094a4 ≈ 8000 K），下层偏暖、较暗（#a69c90 ≈ 5400 K）——照片 02
   vec3 T = upper ? uTube : uTubeLow;
-  float y0 = upper ? 2.58 : 0.62;
-  float y1 = upper ? 4.26 : 2.47;
-  vec3 bmin = vec3(-4.2, y0, -1.1);
-  vec3 bmax = vec3(4.2, y1, 1.1);
+  vec4 deck = upper ? SAL_UP : SAL_LO;
+  bool rows = upper || SAL_LO_ROWS;
+  float y0 = deck.x;
+  float y1 = deck.y;
+  vec3 bmin = vec3(-SAL_HL, y0, -SAL_HW);
+  vec3 bmax = vec3(SAL_HL, y1, SAL_HW);
   vec3 dd = d + vec3(equal(d, vec3(0.0))) * 1e-5;
   vec3 inv = 1.0 / dd;
   vec3 tA = (bmin - p) * inv;
@@ -190,12 +200,12 @@ vec3 interior(vec3 p, vec3 d, bool upper, float seed, bool detail) {
     if (d.y > 0.0) {
       // 天花：两条纵向灯管（亮）+ 板面；传统车上层是柚木天花、横向木肋
       float aaT = max(fwidth(h.z), 1e-3);
-      float tube = 1.0 - smoothstep(0.035, 0.035 + aaT, abs(abs(h.z) - 0.45));
+      float tube = 1.0 - smoothstep(0.035, 0.035 + aaT, abs(abs(h.z) - 0.45 * SAL_ZK));
       {
         // 板缝（横向每 0.6 m）、灯管外壳（灯管两侧暗边）、两条纵向扶手（暗）
         float seam = 1.0 - smoothstep(0.0, 0.012 + aaT, abs(fract(h.x / 0.6) - 0.5) * 0.6 - 0.288);
-        float housing = 1.0 - smoothstep(0.07, 0.08 + aaT, abs(abs(h.z) - 0.45));
-        float rail = 1.0 - smoothstep(0.012, 0.012 + aaT, abs(abs(h.z) - 0.18));
+        float housing = 1.0 - smoothstep(0.07, 0.08 + aaT, abs(abs(h.z) - 0.45 * SAL_ZK));
+        float rail = 1.0 - smoothstep(0.012, 0.012 + aaT, abs(abs(h.z) - 0.18 * SAL_ZK));
         col = T * (ceilY * (1.0 - 0.25 * seam) * (1.0 - 0.35 * housing * (1.0 - tube)) + 0.55 * tube) * (1.0 - 0.85 * rail);
       }
     } else {
@@ -203,12 +213,12 @@ vec3 interior(vec3 p, vec3 d, bool upper, float seed, bool detail) {
     }
   } else if (tF.z <= tF.x) {
     // 对面车厢壁：窗（看出去是暗街景，偶有远处灯光）、窗柱、窗下墙板
-    float wy0 = upper ? 3.45 : 1.62;
-    float wy1 = upper ? 4.16 : 2.38;
+    float wy0 = deck.z;
+    float wy1 = deck.w;
     if (h.y > wy0 && h.y < wy1) {
       // 对面窗：看出去是暗街景（偶有远处灯光），窗柱在每格两边（离格中心 > 半格 − 6 cm）
       float pitchW = upper ? 1.0 : 1.14;
-      float u = abs(fract((h.x + 4.0) / pitchW) - 0.5) * pitchW;
+      float u = abs(fract((h.x - SAL_X0) / pitchW) - 0.5) * pitchW;
       float post = smoothstep(pitchW * 0.5 - 0.07, pitchW * 0.5 - 0.04, u);
       // 街景：下暗上略亮（对面楼的灯光），没有大块色斑
       vec3 outside = vec3(0.05, 0.055, 0.07) * (0.75 + 0.5 * hash12(floor(h.xy * vec2(1.3, 3.0)) + seed * 17.0)) * (0.8 + 0.5 * smoothstep(wy0, wy1, h.y));
@@ -225,21 +235,21 @@ vec3 interior(vec3 p, vec3 d, bool upper, float seed, bool detail) {
   }
   if (detail) {
     // 座椅与乘客：沿车长按排，从入射处那一排起最多看 4 排
-    float pitch = upper ? 0.8 : 0.62;
+    float pitch = rows ? 0.8 : 0.62;
     float dir = d.x >= 0.0 ? 1.0 : -1.0;
-    float k0 = floor((p.x + 4.0) / pitch);
-    float kExit = floor((h.x + 4.0) / pitch);
+    float k0 = floor((p.x - SAL_X0) / pitch);
+    float kExit = floor((h.x - SAL_X0) / pitch);
     float tBest = tExit;
     vec3 hitCol = vec3(-1.0);
     float topLight = 0.0;
     for (int i = 0; i < 4; i++) {
       float k = k0 + dir * float(i);
       if ((k - kExit) * dir > 0.5) break;
-      float xc = -4.0 + (k + 0.5) * pitch;
-      if (abs(xc) > 3.75) continue;
+      float xc = SAL_X0 + (k + 0.5) * pitch;
+      if (abs(xc) > SAL_XMAX) continue;
       // 不锈钢立柱（每两排一根，过道边）：竖直圆柱与视线在水平面上求交
       if (mod(k, 2.0) < 0.5) {
-        vec2 oc = p.xz - vec2(xc + 0.33, (mod(k, 4.0) < 1.5 ? 0.27 : -0.27));
+        vec2 oc = p.xz - vec2(xc + 0.33, (mod(k, 4.0) < 1.5 ? 0.27 : -0.27) * SAL_ZK);
         float a2 = dot(d.xz, d.xz);
         float b2 = dot(oc, d.xz);
         float h2 = b2 * b2 - a2 * (dot(oc, oc) - 0.0009);
@@ -259,33 +269,33 @@ vec3 interior(vec3 p, vec3 d, bool upper, float seed, bool detail) {
         float zs;
         float headY;
         float t;
-        if (upper) {
+        if (rows) {
           // 横排座（面向车头）：每排过道两侧各两座；座椅背是暗色横条
-          zs = (fj < 2.0 ? -1.0 : 1.0) * (fj == 0.0 || fj == 3.0 ? 0.82 : 0.42);
+          zs = (fj < 2.0 ? -1.0 : 1.0) * (fj == 0.0 || fj == 3.0 ? 0.82 : 0.42) * SAL_ZK;
           headY = y0 + 1.18;
           if (j == 0 || j == 2) {
             float side = j == 0 ? -1.0 : 1.0;
-            vec3 b0 = vec3(xc - 0.32, y0 + 0.38, side > 0.0 ? 0.22 : -1.06);
-            vec3 b1 = vec3(xc - 0.25, y0 + 0.93, side > 0.0 ? 1.06 : -0.22);
+            vec3 b0 = vec3(xc - 0.32, y0 + 0.38, (side > 0.0 ? 0.22 : -1.06) * SAL_ZK);
+            vec3 b1 = vec3(xc - 0.25, y0 + 0.93, (side > 0.0 ? 1.06 : -0.22) * SAL_ZK);
             t = hitBox(p, inv, b0, b1);
             if (t < tBest) {
               tBest = t;
-              hitCol = vec3(0.105, 0.111, 0.12);
+              hitCol = SAL_SEAT_C;
               topLight = smoothstep(y0 + 0.86, y0 + 0.93, p.y + d.y * t) * 0.05;
             }
           }
         } else {
           // 下层：两侧长凳上坐着的人（背靠车壁）与中间站着的人
-          if (j == 3) continue;
-          zs = j == 0 ? -0.8 : (j == 1 ? 0.8 : (hash12(vec2(k, seed)) - 0.5) * 0.5);
+          if (j == 3 || (j == 2 && !SAL_STAND)) continue;
+          zs = (j == 0 ? -0.8 : (j == 1 ? 0.8 : (hash12(vec2(k, seed)) - 0.5) * 0.5)) * SAL_ZK;
           headY = j == 2 ? y0 + 1.62 : y0 + 1.27;
           occ = j == 2 ? occ + 0.35 : occ;
         }
         if (occ > 0.55) continue;
         float shoulder = headY - 0.2;
-        float hipY = j == 2 && !upper ? y0 + 0.85 : y0 + 0.45;
+        float hipY = j == 2 && !rows ? y0 + 0.85 : y0 + 0.45;
         // 面朝：上层向车头（+x）；下层长凳上的人面向过道，站着的人随机朝前 / 后
-        vec3 face = upper ? vec3(1.0, 0.0, 0.0) : (j == 0 ? vec3(0.0, 0.0, 1.0) : (j == 1 ? vec3(0.0, 0.0, -1.0) : vec3(hash12(vec2(k, seed * 7.0)) < 0.5 ? 1.0 : -1.0, 0.0, 0.0)));
+        vec3 face = rows ? vec3(1.0, 0.0, 0.0) : (j == 0 ? vec3(0.0, 0.0, 1.0) : (j == 1 ? vec3(0.0, 0.0, -1.0) : vec3(hash12(vec2(k, seed * 7.0)) < 0.5 ? 1.0 : -1.0, 0.0, 0.0)));
         vec3 hc = vec3(xc + 0.04, headY, zs);
         t = hitSphere(p, d, hc, 0.105);
         if (t < tBest) {
@@ -315,10 +325,10 @@ vec3 interior(vec3 p, vec3 d, bool upper, float seed, bool detail) {
         }
       }
     }
-    if (!upper) {
+    if (!rows) {
       // 下层长凳（两侧）
-      float t = hitBox(p, inv, vec3(-3.7, y0 + 0.36, 0.72), vec3(3.7, y0 + 0.47, 1.09));
-      t = min(t, hitBox(p, inv, vec3(-3.7, y0 + 0.36, -1.09), vec3(3.7, y0 + 0.47, -0.72)));
+      float t = hitBox(p, inv, vec3(-SAL_XMAX + 0.05, y0 + 0.36, 0.72 * SAL_ZK), vec3(SAL_XMAX - 0.05, y0 + 0.47, 1.09 * SAL_ZK));
+      t = min(t, hitBox(p, inv, vec3(-SAL_XMAX + 0.05, y0 + 0.36, -1.09 * SAL_ZK), vec3(SAL_XMAX - 0.05, y0 + 0.47, -0.72 * SAL_ZK)));
       if (t < tBest) {
         tBest = t;
         hitCol = vec3(0.12, 0.105, 0.09);
@@ -330,6 +340,40 @@ vec3 interior(vec3 p, vec3 d, bool upper, float seed, bool detail) {
   return col;
 }
 
+`;
+
+/** [models:veh] 片元着色器公用段（uniform / varying、车厢内景 interior()）：模型车身的着色器（vehicle-models/tram-model.ts）也用。 */
+export const TRAM_FRAG_PARS = /* glsl */ `
+${GLSL_SHARED_PARS}
+${GLSL_HAZE}
+${GLSL_CITY_LIGHT}
+${liveryAtlasGlsl()}
+uniform vec3 uTube;
+uniform vec3 uTubeLow;
+uniform float uTextFar;
+uniform vec3 uLed;
+uniform vec3 uDestLed;
+uniform vec3 uSodium;
+uniform float uWarmth;
+varying vec3 vLocal;
+varying vec3 vWorld;
+varying vec3 vN;
+varying vec3 vCamL;
+varying vec3 vAlb;
+varying vec3 vEm;
+varying vec3 vC0;
+varying vec3 vC1;
+varying vec3 vC2;
+varying vec4 vMeta;
+varying vec4 vMeta2;
+varying vec4 vState;
+varying float vZone;
+varying float vWrap;
+
+${TRAM_INTERIOR_GLSL}
+`;
+
+const FRAG_OPENINGS = /* glsl */ `
 // ---- 窗、门开口（R3：两侧都有两道门，照片 01 / 03）：返回到最近开口的 SDF（负 = 在开口内），door = 1 表示门，c / hb = 开口中心与半尺寸 ----
 float openings(float zone, float a, float y, out float door, out vec2 c, out vec2 hb, out float idx) {
   door = 0.0;
@@ -377,6 +421,10 @@ float openings(float zone, float a, float y, out float door, out vec2 c, out vec
   return best;
 }
 
+`;
+
+/** [models:veh] 虚构广告车身图案 wrapLivery() 与 lumaT()。 */
+export const TRAM_FRAG_LIVERY = /* glsl */ `
 // ---- 虚构广告车身图案（u = 绕车身展开坐标 m，y = 离轨顶 m；p = 侧面局部 (x, y)，side = 是否侧面）----
 vec3 wrapLivery(float u, float y, vec2 p, bool side) {
   float pat = floor(vMeta.y + 0.5);
@@ -442,6 +490,12 @@ float lumaT(vec3 c) {
   return dot(c, vec3(0.2126, 0.7152, 0.0722));
 }
 
+`;
+
+const FRAG = /* glsl */ `
+${TRAM_FRAG_PARS}
+${FRAG_OPENINGS}
+${TRAM_FRAG_LIVERY}
 void main() {
   vec3 n = normalize(vN);
   vec3 V = normalize(cameraPosition - vWorld);
@@ -595,7 +649,7 @@ export function createTramMaterial(atlas: Texture | null, textFarM = 60): Shader
       LEDBG_C: v3(linearRGB(DEST_LED.bg)),
       DEST_SWAP: DEST_SWAP_S.toFixed(1),
     },
-    vertexShader: VERT,
+    vertexShader: tramVertexShader(),
     fragmentShader: FRAG,
   });
 }

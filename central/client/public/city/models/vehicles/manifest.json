@@ -1,0 +1,70 @@
+{
+ "bytes": 1280492,
+ "file": "vehicles-2ed40fec.glb",
+ "generator": "central/citymap/fetch/vehicle_build.py (Blender bpy, procedural; no third-party meshes or textures)",
+ "licence": "Original work of this project (same licence as the repository). Operator liveries are painted by the client shaders.",
+ "meshes": {
+  "bus-far": {
+   "triangles": 625,
+   "vertices": 763
+  },
+  "bus-near": {
+   "triangles": 5826,
+   "vertices": 6076
+  },
+  "car-far": {
+   "triangles": 386,
+   "vertices": 447
+  },
+  "car-near": {
+   "triangles": 3544,
+   "vertices": 3232
+  },
+  "minibus-far": {
+   "triangles": 542,
+   "vertices": 606
+  },
+  "minibus-near": {
+   "triangles": 3305,
+   "vertices": 3301
+  },
+  "mpv-far": {
+   "triangles": 428,
+   "vertices": 459
+  },
+  "mpv-near": {
+   "triangles": 3720,
+   "vertices": 3318
+  },
+  "taxi-far": {
+   "triangles": 436,
+   "vertices": 487
+  },
+  "taxi-near": {
+   "triangles": 3418,
+   "vertices": 3055
+  },
+  "tram-far": {
+   "triangles": 691,
+   "vertices": 792
+  },
+  "tram-interior": {
+   "triangles": 4102,
+   "vertices": 5608
+  },
+  "tram-near": {
+   "triangles": 5158,
+   "vertices": 5702
+  },
+  "van-far": {
+   "triangles": 408,
+   "vertices": 434
+  },
+  "van-near": {
+   "triangles": 3488,
+   "vertices": 3088
+  }
+ },
+ "references": "Proportions checked against Wikimedia Commons photos (comparison only, not shipped, not traced): see scratch surfaces/ref manifest of round R3.",
+ "sha256": "2ed40fec148139498430063a532b37e9d071855e57d3f31e40ea4ec36194584a"
+}

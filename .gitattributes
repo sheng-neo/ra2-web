@@ -9,3 +9,6 @@ central/client/public/city/landmarks/** filter=lfs diff=lfs merge=lfs -text
 central/client/public/city/signs/*.webp filter=lfs diff=lfs merge=lfs -text
 central/client/public/city/street/*.webp filter=lfs diff=lfs merge=lfs -text
 central/client/public/city/street/*.png filter=lfs diff=lfs merge=lfs -text
+
+# [models:veh] 车辆模型（Blender 烘焙的 glb，重新烘焙整体换名）放 Git LFS；同目录的 manifest.json 是文本。
+central/client/public/city/models/vehicles/*.glb filter=lfs diff=lfs merge=lfs -text

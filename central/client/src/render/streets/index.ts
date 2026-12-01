@@ -37,6 +37,8 @@ const TRAFFIC_SEED = 20261124;
 export interface Streets {
   objects: Object3D[];
   trams: TramSystem; // [r2:trams]
+  /** 首帧之后载入车辆模型（HIGH 档；失败就沿用原来的外形）。 */ // [models:veh]
+  loadVehicleModels(base: string): Promise<void>; // [models:veh]
   vehicles(): VehicleDebug[]; // [r3:liveries] 调试钩子 __central.vehicles()
   people(): ReturnType<StreetLife['people']>; // [r4:street] 调试钩子 __central.people()
   /** 雨篷要让开的东西（R4 整合：render/canopy-obstacles.ts）：画出来的路灯、交通灯、巴士站、看得见的地面（dm → dm）。 */ // [r4:int]
@@ -157,8 +159,9 @@ export function buildStreets(city: CityFile, plans: readonly RoadPlan[], ground:
   const pose = { x: 0, y: 0, z: 0, hx: 1, hz: 0 };
 
   return {
-    objects: [glow.mesh, poles.mesh, sigPoles.mesh, ...trees.map((t) => t.mesh), ...bridges.objects, vehicles.cars, vehicles.buses, ...trams.objects, moving.mesh, ...life.objects], // [r2:trams] [r2:streetlife]
+    objects: [glow.mesh, poles.mesh, sigPoles.mesh, ...trees.map((t) => t.mesh), ...bridges.objects, vehicles.cars, vehicles.buses, vehicles.models /* [models:veh] */, ...trams.objects, moving.mesh, ...life.objects], // [r2:trams] [r2:streetlife]
     trams, // [r2:trams]
+    loadVehicleModels: (base) => (high ? import('./vehicle-models/loader').then((m) => m.loadVehicleModels(base, { trams, vehicles, high })) : Promise.resolve()), // [models:veh]
     vehicles: () => vehicles.debug(poses, traffic.v), // [r3:liveries]
     people: () => life.people(), // [r4:street]
     canopyParts: { lamps, signals: signalsShown, stops: life.stops, surface: surfaceAt }, // [r4:int]

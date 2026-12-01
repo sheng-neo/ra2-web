@@ -101,6 +101,7 @@ export class CityRenderer {
   private water: WaterLayer | null = null;
   private boats: Boats | null = null;
   private streets: Streets | null = null;
+  private modelBase = 'city/'; // [models:veh]
   private buildingsUpdate: ((camera: Camera) => void) | null = null;
   private procSuppressed = 0; // [r4:int]
   private landmarkSuppressed = 0; // [r45:int]
@@ -154,6 +155,7 @@ export class CityRenderer {
       for (const o of objs) if (o) this.scene.add(o);
     };
 
+    this.modelBase = facadeSrc?.base ?? 'city/'; // [models:veh]
     this.streetPhotos = new StreetPhotos((o) => this.scene.add(o), ground, facadeSrc?.base ?? 'city/', streetPhotoCaps(this.quality.tier, this.mobile)); // [slice] 街拍照片铺面（样板段），首帧之后才下载
     await step('生成建築', 0.72);
     const bld = buildCityBuildings(city, ground, getQuality().tier); // [r4:int] 雨篷网格（檐口贴照片）在街道建好后再建，见下
@@ -315,6 +317,7 @@ export class CityRenderer {
     this.facades?.begin();
     void this.streetPhotos?.begin(); // [slice]
     this.landmarks?.begin(); // [r5:landmarks] 地标真实外观也在首帧之后才下载
+    void this.streets?.loadVehicleModels(this.modelBase); // [models:veh] 车辆模型也在首帧之后才下载
   }
 
   /** 视野要的贴面页都到了（没有贴面时立即兑现）；R5 起也等地标的远景网格、图集与视野附近的近景网格。 */
