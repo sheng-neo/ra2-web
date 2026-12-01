@@ -70,7 +70,12 @@ export async function loadStreetPhotos(add: (o: Object3D) => void, ground: Heigh
           const u1 = (i + 1) / gw;
           const v0 = j / gh;
           const v1 = (j + 1) / gh;
-          quad(vert(u0, v0, o), vert(u1, v0, o), vert(u1, v1, o), vert(u0, v1, o));
+          // 同一行里深度相同的连续格子合成一块（三角形数从每格 2 个降到每段 2 个）
+          if (i === 0 || at(i - 1, j) !== o) {
+            let e = i + 1;
+            while (e < gw && at(e, j) === o) e++;
+            quad(vert(u0, v0, o), vert(e / gw, v0, o), vert(e / gw, v1, o), vert(u0, v1, o));
+          }
           if (i + 1 < gw) {
             const n = at(i + 1, j);
             // 台阶面的贴图取靠外那一格边上的一条（略往里收半格，避免取到另一层的颜色）
