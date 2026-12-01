@@ -12,16 +12,19 @@
  */
 import {
   BufferAttribute,
+  Group,
   InstancedBufferAttribute,
   InstancedBufferGeometry,
   Mesh,
   ShaderMaterial,
   DynamicDrawUsage,
   type Camera,
+  type Object3D,
 } from 'three';
 import { simToThree, threeToSim } from '../../coords';
-import { GLSL_CITY_LIGHT, GLSL_FINISH, GLSL_HAZE, GLSL_SHARED_PARS, lightColour, sharedUniforms } from '../materials/lighting';
-import { lookOf, type AgentPose, type Crowd, type Look } from './crowd';
+import { GLSL_CITY_LIGHT, GLSL_FINISH, GLSL_HAZE, GLSL_SHARED_PARS, lightColour, readParam, sharedUniforms } from '../materials/lighting';
+import { lookOf, STRIDE_M, type AgentPose, type Crowd, type Look } from './crowd';
+import type { ModelLook, PeopleLayers } from './models';
 import { nearFigureGeometry } from './figure'; // [r4:street]
 import { NearLayer, nearPeopleMaterial, type PersonLight } from './near-layer'; // [r4:street]
 
@@ -473,12 +476,47 @@ export interface PedestrianOptions {
   light?: (three: readonly number[], sim: readonly [number, number], out: { lamp: [number, number, number]; shop: [number, number, number]; shopYaw: number }) => void;
 }
 
+/**
+ * models 轮：行人模型（MakeHuman 人体 + 烘焙的走路 / 站立动画，见 models/）。首帧之后由 beginPeopleModels 触发下载，
+ * 到齐后近景人形 / 低模人换成模型（位置、路线、人数、排队与让行照旧，只换画什么）；文件缺失或出错时报一次 console.error，继续用原来的人形。
+ * HIGH：25 m 内 ≤ 48 人画近景模型（约 1000 个三角形 + 明暗图集），其余到 60 m 画远景模型（约 170 个三角形）；
+ * LOW：30 m 内只画远景模型（不下载图集）。三角形总数不高于原来的两级人形。
+ */
+export const MODEL_NEAR_M = 25;
+export const MODEL_NEAR_CAP = 48;
+
+const waiting = new Set<Pedestrians>();
+let modelsBase: string | null = null;
+let modelsDone: Promise<void> = Promise.resolve();
+
+/** 首帧画完后调用（city-renderer）：开始下载行人模型。base 是数据目录（'city/'）。 */
+export function beginPeopleModels(base: string): void {
+  if (modelsBase !== null) return;
+  modelsBase = base;
+  const all = [...waiting].map((p) => p.loadModels(base));
+  waiting.clear();
+  modelsDone = Promise.all(all).then(() => undefined);
+}
+
+/** 行人模型到齐（或失败、或没有行人）时兑现：截图 / 冒烟脚本等它。 */
+export function peopleModelsIdle(): Promise<void> {
+  return modelsDone;
+}
+
 /** 低模人（R2）的三角形数：people() 统计用。 */
 export const MID_TRIANGLES = 182;
 
 /** 行人渲染器：update(camera, t) 每帧调用。 */
 export class Pedestrians {
-  readonly objects: Mesh[];
+  readonly objects: Object3D[];
+  /** models 轮：模型图层到齐后挂在这个组下面。 */
+  private readonly modelGroup = new Group();
+  private models: PeopleLayers | null = null;
+  private modelLookOf: ((chars: PeopleLayers['data']['manifest']['chars'], look: Look, seed: number) => ModelLook) | null = null;
+  private readonly modelLooks = new Map<number, ModelLook>();
+  /** 远景模型的照明缓存（每人隔几帧才重算一次路灯 / 铺面溢光）。 */
+  private readonly lightCache = new Map<number, { stamp: number; l: { lamp: [number, number, number]; shop: [number, number, number]; shopYaw: number } }>();
+  private frame = 0;
   private readonly near: Layer;
   private readonly far: Layer;
   private readonly pool: AgentPose[];
@@ -512,7 +550,14 @@ export class Pedestrians {
       this.detail = null;
       this.detailTriangles = 0;
     }
-    this.objects = [...(this.detail ? [this.detail.mesh] : []), this.near.mesh, this.far.mesh];
+    this.modelGroup.name = 'pedestrians-models';
+    this.modelGroup.matrixAutoUpdate = false;
+    this.objects = [...(this.detail ? [this.detail.mesh] : []), this.near.mesh, this.far.mesh, this.modelGroup];
+    // ?pmodels=0：不载模型（对照用，保持原来的人形）
+    if (typeof window !== 'undefined' && typeof fetch === 'function' && readParam('pmodels') !== '0') {
+      if (modelsBase !== null) modelsDone = Promise.all([modelsDone, this.loadModels(modelsBase)]).then(() => undefined);
+      else waiting.add(this);
+    }
     const poolN = opts.cap * 3;
     this.pool = Array.from({ length: poolN }, () => ({ x: 0, y: 0, z: 0, hx: 1, hy: 0, walk: 0, phase: 0, scale: 1, seed: 0 }));
     this.dist = new Float32Array(poolN);
@@ -526,6 +571,49 @@ export class Pedestrians {
       this.looks.set(seed, l);
     }
     return l;
+  }
+
+  /** models 轮：下载并挂上模型图层（失败只报一次错，继续用原来的人形）。 */
+  async loadModels(base: string): Promise<void> {
+    try {
+      // 让首帧先出去，下载不与首屏抢
+      await new Promise((r) => setTimeout(r, 300));
+      const mod = await import('./models');
+      const layers = await mod.createPeopleLayers({ base, warmth: this.opts.warmth ?? 0.35, nearCap: this.opts.detail ? MODEL_NEAR_CAP : 0, midCap: this.opts.nearCap });
+      for (const o of layers.objects) this.modelGroup.add(o);
+      this.modelLookOf = mod.modelLookOf;
+      this.models = layers;
+    } catch (e) {
+      console.error('行人模型加载失败，沿用原来的人形：', e);
+    }
+  }
+
+  private modelLook(seed: number, look: Look): ModelLook {
+    let l = this.modelLooks.get(seed);
+    if (!l) {
+      l = this.modelLookOf!(this.models!.data.manifest.chars, look, seed);
+      if (this.modelLooks.size > 20000) this.modelLooks.clear();
+      this.modelLooks.set(seed, l);
+    }
+    return l;
+  }
+
+  /** 一个人的照明：近景每帧算，其余每 6 帧算一次（按种子错开）。 */
+  private lightOf(a: AgentPose, near: boolean): PersonLight {
+    if (!this.opts.light) return Pedestrians.DARK;
+    let c = this.lightCache.get(a.seed);
+    if (!c) {
+      if (this.lightCache.size > 4000) this.lightCache.clear();
+      c = { stamp: -99, l: { lamp: [0, 0, 0], shop: [0, 0, 0], shopYaw: 0 } };
+      this.lightCache.set(a.seed, c);
+    }
+    if (near || this.frame - c.stamp >= 6) {
+      this.sim2[0] = a.x;
+      this.sim2[1] = a.y;
+      this.opts.light(this.v, this.sim2, c.l);
+      c.stamp = this.frame - (near ? 0 : a.seed % 6);
+    }
+    return c.l;
   }
 
   update(camera: Camera, t: number): void {
@@ -542,11 +630,14 @@ export class Pedestrians {
       this.dist[i] = Math.hypot(a.x - cx, a.y - cy, a.z - cz);
       this.order.push(i);
     }
+    const models = this.models;
+    this.frame++;
     // R4：近景层只给最近的那些人，人多时按距离排序（近景 / 低模的上限都按最近的先给）
-    if (n > this.opts.cap || this.detail) this.order.sort(this.byDist);
+    if (n > this.opts.cap || this.detail || models) this.order.sort(this.byDist);
     this.near.count = 0;
     this.far.count = 0;
     if (this.detail) this.detail.count = 0;
+    models?.begin();
     const det = this.opts.detail;
     const m = Math.min(n, this.opts.cap);
     for (let k = 0; k < m; k++) {
@@ -557,8 +648,18 @@ export class Pedestrians {
       // 局部 +x 转到朝向（模拟 hx, hy → three (hx, −hy)）：绕 y 轴转 atan2(hy, hx)
       const yaw = Math.atan2(a.hy, a.hx);
       const look = this.look(a.seed);
+      const d = this.dist[i]!;
+      if (models) {
+        // models 轮：模型到齐后近景 / 低模两级都换成模型，远处仍是广告牌
+        const near = d < MODEL_NEAR_M && models.nearRoom();
+        if (near || (d < this.opts.nearM && models.midRoom())) {
+          const dist = a.dist ?? (a.phase / (Math.PI * 2)) * STRIDE_M;
+          models.put(near, this.v, yaw, a.scale, this.modelLook(a.seed, look), this.lightOf(a, near), a.walk > 0.5, dist, t);
+        } else this.far.put(this.v, yaw, a, look);
+        continue;
+      }
       // 实例属性当场写进缓冲，直接传暂存数组（每帧不分配）
-      if (det && this.detail && this.dist[i]! < det.m && this.detail.count < this.detail.capacity) {
+      if (det && this.detail && d < det.m && this.detail.count < this.detail.capacity) {
         let light = Pedestrians.DARK;
         if (this.opts.light) {
           this.sim2[0] = a.x;
@@ -567,17 +668,27 @@ export class Pedestrians {
           light = this.lit;
         }
         this.detail.put(this.v, yaw, a.phase, a.walk, a.scale, look, light);
-      } else if (this.dist[i]! < this.opts.nearM && this.near.count < this.near.capacity) this.near.put(this.v, yaw, a, look);
+      } else if (d < this.opts.nearM && this.near.count < this.near.capacity) this.near.put(this.v, yaw, a, look);
       else this.far.put(this.v, yaw, a, look);
     }
     this.near.commit();
     this.far.commit();
     this.detail?.commit();
-    this.drawn = this.near.count + this.far.count + (this.detail?.count ?? 0);
+    models?.commit();
+    const ms = models?.stats();
+    this.drawn = this.near.count + this.far.count + (this.detail?.count ?? 0) + (ms ? ms.near + ms.mid : 0);
   }
 
-  /** R4 调试钩子 __central.people()：各级 LOD 的人数与三角形数。 */
-  stats(): { near: number; mid: number; far: number; triangles: number; nearTriangles: number } {
+  /** R4 调试钩子 __central.people()：各级 LOD 的人数与三角形数；models 轮：模型到齐后 near / mid 是模型的两级，models = true。 */
+  stats(): { near: number; mid: number; far: number; triangles: number; nearTriangles: number; models?: boolean; nearest?: number[][] } {
+    const ms = this.models?.stats();
+    // 调试 / 截图用：最近 12 个人的 [x, y, z, hx, hy, walk]（模拟米）
+    const nearest: number[][] = [];
+    for (let k = 0; k < Math.min(12, this.order.length); k++) {
+      const a = this.pool[this.order[k]!]!;
+      nearest.push([a.x, a.y, a.z, a.hx, a.hy, a.walk]);
+    }
+    if (ms) return { near: ms.near, mid: ms.mid, far: this.far.count, triangles: ms.nearTriangles + ms.midTriangles + this.far.count * 2, nearTriangles: ms.near ? Math.round(ms.nearTriangles / ms.near) : 0, models: true, nearest };
     const near = this.detail?.count ?? 0;
     return {
       near,
@@ -585,6 +696,7 @@ export class Pedestrians {
       far: this.far.count,
       triangles: near * this.detailTriangles + this.near.count * MID_TRIANGLES + this.far.count * 2,
       nearTriangles: this.detailTriangles,
+      nearest,
     };
   }
 }

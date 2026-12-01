@@ -73,6 +73,13 @@ function creditsPanel(meta: CityMeta, close: () => void): HTMLElement {
       link('city/street/photos.json', 'photos.json'),
       '。照片中出現的店名、招牌與標誌屬其各自所有人，與本作無關。',
     ), // [slice]
+    h(
+      'p',
+      {},
+      '行人的人體模型以 MakeHuman（MPFB2）的基礎網格、體型與骨架生成，資產按 CC0 1.0 公開；衣著、貼圖與步行動畫由本作的腳本製作。出處見 ',
+      link('city/models/people/people.json', 'people.json'),
+      '。',
+    ), // [models:ppl]
     gov
       ? h(
           'p',

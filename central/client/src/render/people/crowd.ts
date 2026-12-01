@@ -178,6 +178,8 @@ export interface AgentPose {
   /** 淡入淡出（整体缩放 0–1）。 */
   scale: number;
   seed: number;
+  /** models 轮：走过的距离（米，不取模；模型按「距离 / 步幅」取步态相位，脚不滑）。站着的人为 0；缺省时由 phase 反推。 */
+  dist?: number;
 }
 
 interface Walker {
@@ -401,6 +403,7 @@ export class Crowd {
       out.hx = -nx * sgn;
       out.hy = -ny * sgn;
       out.walk = 0;
+      out.dist = 0;
       out.phase = (a.seed % 628) / 100 + t * 0.7;
       out.scale = fadeIn(since);
       return out.scale > 0;
@@ -440,6 +443,7 @@ export class Crowd {
     out.hx = hx;
     out.hy = hy;
     out.walk = 1;
+    out.dist = d;
     out.phase = ((d / STRIDE_M) * Math.PI * 2) % (Math.PI * 2);
     out.scale = Math.min(fadeIn(walkT - (tau - start)), 1);
     return out.scale > 0;
@@ -456,6 +460,7 @@ export class Crowd {
     out.hx = this.pose.hx;
     out.hy = this.pose.hy;
     out.walk = 1;
+    out.dist = s;
     out.phase = ((s / STRIDE_M) * Math.PI * 2) % (Math.PI * 2);
     out.scale = 1;
     out.seed = w.seed;
@@ -503,6 +508,7 @@ export class Crowd {
       o.hx = w.hx;
       o.hy = w.hy;
       o.walk = 0;
+      o.dist = 0;
       o.phase = (w.seed % 628) / 100 + t * 0.6;
       o.scale = 1;
       o.seed = w.seed;

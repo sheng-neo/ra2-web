@@ -14,6 +14,7 @@ import { buildGround } from './ground';
 import { RealLandmarks, buildLandmarkFallback, type LandmarkDebug } from './landmarks'; // [r5:landmarks]
 import { desktopAtlasRes } from './landmarks/format'; // [r45:fix]
 import { StreetPhotos, streetPhotoCaps } from './street-photos'; // [slice]
+import { beginPeopleModels, peopleModelsIdle } from './people/pedestrians'; // [models:ppl]
 import { buildRails, buildZoneOutlines } from './lines';
 import { createBuildingMaterial } from './materials/building';
 import { createRoadMaterial } from './materials/road';
@@ -318,11 +319,12 @@ export class CityRenderer {
     void this.streetPhotos?.begin(); // [slice]
     this.landmarks?.begin(); // [r5:landmarks] 地标真实外观也在首帧之后才下载
     void this.streets?.loadVehicleModels(this.modelBase); // [models:veh] 车辆模型也在首帧之后才下载
+    beginPeopleModels('city/'); // [models:ppl] 行人模型也在首帧之后才下载
   }
 
   /** 视野要的贴面页都到了（没有贴面时立即兑现）；R5 起也等地标的远景网格、图集与视野附近的近景网格。 */
   facadesIdle(): Promise<void> {
-    return Promise.all([this.facades?.idle(), this.landmarks?.idle()]).then(() => undefined);
+    return Promise.all([this.facades?.idle(), this.landmarks?.idle(), peopleModelsIdle()]).then(() => undefined); // [models:ppl]
   }
 
   /** 地标真实外观的调试状态（没有烘焙产物时为 null）。 */ // [r5:landmarks]

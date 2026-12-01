@@ -1,0 +1,550 @@
+{
+ "version": 1,
+ "atlas": {
+  "file": "people-f98a2a50.png",
+  "width": 1280,
+  "height": 960,
+  "tile": 320
+ },
+ "bones": [
+  "pelvis",
+  "spine_01",
+  "spine_02",
+  "spine_03",
+  "neck_01",
+  "head",
+  "clavicle_l",
+  "upperarm_l",
+  "lowerarm_l",
+  "hand_l",
+  "clavicle_r",
+  "upperarm_r",
+  "lowerarm_r",
+  "hand_r",
+  "thigh_l",
+  "calf_l",
+  "foot_l",
+  "ball_l",
+  "thigh_r",
+  "calf_r",
+  "foot_r",
+  "ball_r",
+  "prop"
+ ],
+ "zones": [
+  "skin",
+  "hair",
+  "top",
+  "bottom",
+  "shoe",
+  "bag",
+  "shirt",
+  "phone"
+ ],
+ "walkFrames": 24,
+ "idleFrames": 12,
+ "idleSeconds": 8.0,
+ "mid": {
+  "verts": 510,
+  "data": [
+   326448,
+   40800
+  ]
+ },
+ "anim": {
+  "width": 69,
+  "height": 360,
+  "data": [
+   408048,
+   99360
+  ]
+ },
+ "chars": [
+  {
+   "id": "m_office",
+   "female": false,
+   "tags": [
+    "office"
+   ],
+   "grey": false,
+   "height": 1.7126,
+   "stride": 1.3529,
+   "slot": 0,
+   "hiTris": 21508,
+   "nearTris": 1000,
+   "midTris": 170,
+   "contactDriftMm": 0.138,
+   "pieces": {
+    "skin": "skin",
+    "top": "top",
+    "bottom": "bottom",
+    "shoe": "shoe",
+    "hair": "hair",
+    "bag": "bag"
+   },
+   "near": {
+    "pos": [
+     0,
+     3546
+    ],
+    "nrm": [
+     14184,
+     3546
+    ],
+    "uv": [
+     17732,
+     2364
+    ],
+    "skin": [
+     22460,
+     4728
+    ],
+    "idx": [
+     27188,
+     3000
+    ]
+   }
+  },
+  {
+   "id": "m_suit",
+   "female": false,
+   "tags": [
+    "office",
+    "jacket"
+   ],
+   "grey": false,
+   "height": 1.7248,
+   "stride": 1.3626,
+   "slot": 1,
+   "hiTris": 21830,
+   "nearTris": 999,
+   "midTris": 170,
+   "contactDriftMm": 0.138,
+   "pieces": {
+    "skin": "skin",
+    "shirt": "shirt",
+    "top": "top",
+    "bottom": "bottom",
+    "shoe": "shoe",
+    "hair": "hair",
+    "bag": "bag"
+   },
+   "near": {
+    "pos": [
+     33188,
+     3288
+    ],
+    "nrm": [
+     46340,
+     3288
+    ],
+    "uv": [
+     49628,
+     2192
+    ],
+    "skin": [
+     54012,
+     4384
+    ],
+    "idx": [
+     58396,
+     2997
+    ]
+   }
+  },
+  {
+   "id": "m_casual",
+   "female": false,
+   "tags": [
+    "casual",
+    "phone",
+    "short"
+   ],
+   "grey": false,
+   "height": 1.7543,
+   "stride": 1.3859,
+   "slot": 2,
+   "hiTris": 22380,
+   "nearTris": 1000,
+   "midTris": 169,
+   "contactDriftMm": 0.141,
+   "pieces": {
+    "skin": "skin",
+    "top": "top",
+    "bottom": "bottom",
+    "shoe": "shoe",
+    "hair": "hair",
+    "bag": "bag",
+    "phone": "phone"
+   },
+   "near": {
+    "pos": [
+     64392,
+     3168
+    ],
+    "nrm": [
+     77064,
+     3168
+    ],
+    "uv": [
+     80232,
+     2112
+    ],
+    "skin": [
+     84456,
+     4224
+    ],
+    "idx": [
+     88680,
+     3000
+    ]
+   }
+  },
+  {
+   "id": "m_elder",
+   "female": false,
+   "tags": [
+    "elder",
+    "short"
+   ],
+   "grey": true,
+   "height": 1.6499,
+   "stride": 1.0688,
+   "slot": 3,
+   "hiTris": 21790,
+   "nearTris": 1000,
+   "midTris": 170,
+   "contactDriftMm": 0.13,
+   "pieces": {
+    "skin": "skin",
+    "top": "top",
+    "bottom": "bottom",
+    "shoe": "shoe",
+    "hair": "hair"
+   },
+   "near": {
+    "pos": [
+     94680,
+     3456
+    ],
+    "nrm": [
+     108504,
+     3456
+    ],
+    "uv": [
+     111960,
+     2304
+    ],
+    "skin": [
+     116568,
+     4608
+    ],
+    "idx": [
+     121176,
+     3000
+    ]
+   }
+  },
+  {
+   "id": "m_heavy",
+   "female": false,
+   "tags": [
+    "casual",
+    "short"
+   ],
+   "grey": false,
+   "height": 1.6945,
+   "stride": 1.2316,
+   "slot": 4,
+   "hiTris": 22110,
+   "nearTris": 999,
+   "midTris": 170,
+   "contactDriftMm": 0.136,
+   "pieces": {
+    "skin": "skin",
+    "top": "top",
+    "bottom": "bottom",
+    "shoe": "shoe",
+    "hair": "hair"
+   },
+   "near": {
+    "pos": [
+     127176,
+     3357
+    ],
+    "nrm": [
+     140604,
+     3357
+    ],
+    "uv": [
+     143964,
+     2238
+    ],
+    "skin": [
+     148440,
+     4476
+    ],
+    "idx": [
+     152916,
+     2997
+    ]
+   }
+  },
+  {
+   "id": "f_skirt",
+   "female": true,
+   "tags": [
+    "office",
+    "skirt"
+   ],
+   "grey": false,
+   "height": 1.5907,
+   "stride": 1.2566,
+   "slot": 5,
+   "hiTris": 22388,
+   "nearTris": 1000,
+   "midTris": 170,
+   "contactDriftMm": 0.041,
+   "pieces": {
+    "skin": "skin",
+    "shirt": "skin",
+    "top": "top",
+    "skirt": "bottom",
+    "shoe": "shoe",
+    "hair": "hair",
+    "bag": "bag"
+   },
+   "near": {
+    "pos": [
+     158912,
+     3753
+    ],
+    "nrm": [
+     173924,
+     3753
+    ],
+    "uv": [
+     177680,
+     2502
+    ],
+    "skin": [
+     182684,
+     5004
+    ],
+    "idx": [
+     187688,
+     3000
+    ]
+   }
+  },
+  {
+   "id": "f_office",
+   "female": true,
+   "tags": [
+    "office",
+    "jacket"
+   ],
+   "grey": false,
+   "height": 1.6088,
+   "stride": 1.271,
+   "slot": 6,
+   "hiTris": 22020,
+   "nearTris": 1000,
+   "midTris": 170,
+   "contactDriftMm": 0.043,
+   "pieces": {
+    "skin": "skin",
+    "shirt": "shirt",
+    "top": "top",
+    "bottom": "bottom",
+    "shoe": "shoe",
+    "hair": "hair",
+    "bag": "bag"
+   },
+   "near": {
+    "pos": [
+     193688,
+     3582
+    ],
+    "nrm": [
+     208016,
+     3582
+    ],
+    "uv": [
+     211600,
+     2388
+    ],
+    "skin": [
+     216376,
+     4776
+    ],
+    "idx": [
+     221152,
+     3000
+    ]
+   }
+  },
+  {
+   "id": "f_casual",
+   "female": true,
+   "tags": [
+    "casual",
+    "phone",
+    "short"
+   ],
+   "grey": false,
+   "height": 1.6318,
+   "stride": 1.2891,
+   "slot": 7,
+   "hiTris": 22594,
+   "nearTris": 999,
+   "midTris": 169,
+   "contactDriftMm": 0.042,
+   "pieces": {
+    "skin": "skin",
+    "top": "top",
+    "bottom": "bottom",
+    "shoe": "shoe",
+    "hair": "hair",
+    "bag": "bag",
+    "phone": "phone"
+   },
+   "near": {
+    "pos": [
+     227152,
+     3456
+    ],
+    "nrm": [
+     240976,
+     3456
+    ],
+    "uv": [
+     244432,
+     2304
+    ],
+    "skin": [
+     249040,
+     4608
+    ],
+    "idx": [
+     253648,
+     2997
+    ]
+   }
+  },
+  {
+   "id": "f_elder",
+   "female": true,
+   "tags": [
+    "elder"
+   ],
+   "grey": true,
+   "height": 1.5305,
+   "stride": 0.9673,
+   "slot": 8,
+   "hiTris": 21968,
+   "nearTris": 999,
+   "midTris": 169,
+   "contactDriftMm": 0.043,
+   "pieces": {
+    "skin": "skin",
+    "top": "top",
+    "bottom": "bottom",
+    "shoe": "shoe",
+    "hair": "hair",
+    "bag": "bag"
+   },
+   "near": {
+    "pos": [
+     259644,
+     3591
+    ],
+    "nrm": [
+     274008,
+     3591
+    ],
+    "uv": [
+     277600,
+     2394
+    ],
+    "skin": [
+     282388,
+     4788
+    ],
+    "idx": [
+     287176,
+     2997
+    ]
+   }
+  },
+  {
+   "id": "f_dress",
+   "female": true,
+   "tags": [
+    "casual",
+    "skirt",
+    "short"
+   ],
+   "grey": false,
+   "height": 1.6222,
+   "stride": 1.2816,
+   "slot": 9,
+   "hiTris": 22938,
+   "nearTris": 999,
+   "midTris": 170,
+   "contactDriftMm": 0.042,
+   "pieces": {
+    "skin": "skin",
+    "top": "top",
+    "skirt": "top",
+    "shoe": "shoe",
+    "hair": "hair",
+    "bag": "bag"
+   },
+   "near": {
+    "pos": [
+     293172,
+     3558
+    ],
+    "nrm": [
+     307404,
+     3558
+    ],
+    "uv": [
+     310964,
+     2372
+    ],
+    "skin": [
+     315708,
+     4744
+    ],
+    "idx": [
+     320452,
+     2997
+    ]
+   }
+  }
+ ],
+ "sources": [
+  {
+   "what": "人体基础网格、体型目标、骨架与蒙皮权重",
+   "source": "https://github.com/makehumancommunity/mpfb2",
+   "author": "MakeHuman Community（Data Collection AB、Joel Palmius、Jonas Hauquier 等）",
+   "licence": "CC0 1.0"
+  },
+  {
+   "what": "衣着、头发、鞋、包的网格，明暗贴图，走路与站立动画",
+   "source": "central/citymap/fetch/people_*.py（本仓库脚本生成）",
+   "author": "Central Rush",
+   "licence": "CC0 1.0"
+  }
+ ],
+ "tools": {
+  "blender": "5.3.0",
+  "numpy": "2.5.5"
+ },
+ "bin": {
+  "file": "people-f98a2a50.bin",
+  "bytes": 606768
+ }
+}

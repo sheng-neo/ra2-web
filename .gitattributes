@@ -12,3 +12,6 @@ central/client/public/city/street/*.png filter=lfs diff=lfs merge=lfs -text
 
 # [models:veh] 车辆模型（Blender 烘焙的 glb，重新烘焙整体换名）放 Git LFS；同目录的 manifest.json 是文本。
 central/client/public/city/models/vehicles/*.glb filter=lfs diff=lfs merge=lfs -text
+# [models:ppl] models 轮：行人模型（烘焙出来的网格 / 动画二进制与明暗图集，重新烘焙整体换名）放 Git LFS；同目录的 people.json 是文本，留在普通 git 里。
+central/client/public/city/models/people/*.bin filter=lfs diff=lfs merge=lfs -text
+central/client/public/city/models/people/*.png filter=lfs diff=lfs merge=lfs -text
