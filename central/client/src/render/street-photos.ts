@@ -3,7 +3,7 @@
  * 每张照片是一块竖直的四边形：a → b 是从街上看过去的左 → 右（模拟坐标，米），h 是离地高度（米）。
  * 照片本身已是夜景曝光，按自发光处理（不再受场景灯光影响），整体亮度用 GAIN 调。
  */
-import { BufferAttribute, BufferGeometry, Mesh, MeshBasicMaterial, SRGBColorSpace, TextureLoader, type Object3D } from 'three';
+import { BufferAttribute, BufferGeometry, DoubleSide, Mesh, MeshBasicMaterial, SRGBColorSpace, TextureLoader, type Object3D } from 'three';
 import type { HeightFn } from '../data/terrain';
 import { simMetresToThree } from '../coords';
 
@@ -23,6 +23,8 @@ const OUT_M = 0.15;
 /** 有浮雕时墙面基准离原墙多远（米）与深度缩放。 */
 const RELIEF_BASE_M = 0.8;
 const RELIEF_SCALE = 0.55;
+/** 台阶侧面（门洞侧壁、招牌侧边）压暗的倍数。 */
+const STEP_SHADE = 0.28;
 
 export async function loadStreetPhotos(add: (o: Object3D) => void, ground: HeightFn, base: string): Promise<void> {
   let list: StreetPhoto[];
@@ -41,39 +43,65 @@ export async function loadStreetPhotos(add: (o: Object3D) => void, ground: Heigh
     // 从街上看左 → 右是 a → b，观察者在这条有向线段的右手边：外法线 = (dy, −dx)
     const z0 = Math.min(ground(ax * 10, ay * 10), ground(bx * 10, by * 10)) / 10;
     const relief = p.depth ? await loadRelief(`${base}street/${p.depth}`) : null;
-    const gw = relief ? relief.w : 2;
-    const gh = relief ? relief.h : 2;
-    const pos = new Float32Array(gw * gh * 3);
-    const uv = new Float32Array(gw * gh * 2);
     const ux = (by - ay) / len; // 外法线（单位）
     const uy = -(bx - ax) / len;
-    for (let j = 0; j < gh; j++) {
-      for (let i = 0; i < gw; i++) {
-        const u = i / (gw - 1);
-        const v = j / (gh - 1); // 0 = 地面
-        // 浮雕整体往街上挪 RELIEF_BASE_M：最深的凹处也留在原墙面之外，不会被原来的墙挡住
-        const out = relief ? RELIEF_BASE_M + Math.max(-RELIEF_BASE_M + OUT_M, relief.m[(gh - 1 - j) * gw + i]! * RELIEF_SCALE) : OUT_M;
-        const k = j * gw + i;
-        pos.set(simMetresToThree(ax + (bx - ax) * u + ux * out, ay + (by - ay) * u + uy * out, z0 + p.h * v), k * 3);
-        uv[k * 2] = u;
-        uv[k * 2 + 1] = v;
-      }
-    }
+    const pos: number[] = [];
+    const uv: number[] = [];
+    const col: number[] = [];
     const index: number[] = [];
-    for (let j = 0; j < gh - 1; j++) {
-      for (let i = 0; i < gw - 1; i++) {
-        const a = j * gw + i;
-        index.push(a, a + 1, a + gw + 1, a, a + gw + 1, a + gw);
+    /** 加一个顶点：u、v 是照片坐标（v = 0 在地面），out 是离原墙面的距离（米）。 */
+    const vert = (u: number, v: number, out: number, shade = 1): number => {
+      col.push(shade, shade, shade);
+      pos.push(...simMetresToThree(ax + (bx - ax) * u + ux * out, ay + (by - ay) * u + uy * out, z0 + p.h * v));
+      uv.push(u, v);
+      return pos.length / 3 - 1;
+    };
+    const quad = (a: number, b: number, c: number, d: number) => index.push(a, b, c, a, c, d);
+    if (!relief) {
+      quad(vert(0, 0, OUT_M), vert(1, 0, OUT_M), vert(1, 1, OUT_M), vert(0, 1, OUT_M));
+    } else {
+      // 分层浮雕：每格是一块平的面，相邻两格深度不同就补一块竖直的台阶面（不把贴图沿斜面拉开）
+      const { w: gw, h: gh, m } = relief;
+      const at = (i: number, j: number) => RELIEF_BASE_M + Math.max(OUT_M - RELIEF_BASE_M, m[(gh - 1 - j) * gw + i]! * RELIEF_SCALE);
+      for (let j = 0; j < gh; j++) {
+        for (let i = 0; i < gw; i++) {
+          const o = at(i, j);
+          const u0 = i / gw;
+          const u1 = (i + 1) / gw;
+          const v0 = j / gh;
+          const v1 = (j + 1) / gh;
+          quad(vert(u0, v0, o), vert(u1, v0, o), vert(u1, v1, o), vert(u0, v1, o));
+          if (i + 1 < gw) {
+            const n = at(i + 1, j);
+            // 台阶面的贴图取靠外那一格边上的一条（略往里收半格，避免取到另一层的颜色）
+            if (Math.abs(n - o) > 0.01) {
+              const ue = o > n ? u1 - 0.5 / gw : u1 + 0.5 / gw;
+              const a = vert(ue, v0, o, STEP_SHADE), b = vert(ue, v0, n, STEP_SHADE), c = vert(ue, v1, n, STEP_SHADE), d = vert(ue, v1, o, STEP_SHADE);
+              if (o > n) quad(a, b, c, d);
+              else quad(d, c, b, a);
+            }
+          }
+          if (j + 1 < gh) {
+            const n = at(i, j + 1);
+            if (Math.abs(n - o) > 0.01) {
+              const ve = o > n ? v1 - 0.5 / gh : v1 + 0.5 / gh;
+              const a = vert(u0, ve, o, STEP_SHADE), b = vert(u1, ve, o, STEP_SHADE), c = vert(u1, ve, n, STEP_SHADE), d = vert(u0, ve, n, STEP_SHADE);
+              if (o > n) quad(a, b, c, d);
+              else quad(d, c, b, a);
+            }
+          }
+        }
       }
     }
     const geo = new BufferGeometry();
-    geo.setAttribute('position', new BufferAttribute(pos, 3));
-    geo.setAttribute('uv', new BufferAttribute(uv, 2));
+    geo.setAttribute('position', new BufferAttribute(new Float32Array(pos), 3));
+    geo.setAttribute('uv', new BufferAttribute(new Float32Array(uv), 2));
+    geo.setAttribute('color', new BufferAttribute(new Float32Array(col), 3));
     geo.setIndex(index);
     const tex = await loader.loadAsync(`${base}street/${p.file}`);
     tex.colorSpace = SRGBColorSpace;
     tex.anisotropy = 8;
-    const mat = new MeshBasicMaterial({ map: tex, fog: false });
+    const mat = new MeshBasicMaterial({ map: tex, fog: false, side: DoubleSide, vertexColors: true });
     mat.color.setScalar(GAIN);
     const mesh = new Mesh(geo, mat);
     mesh.name = `street-photo:${p.file}`;
