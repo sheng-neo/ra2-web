@@ -8,3 +8,4 @@ central/client/public/city/landmarks/** filter=lfs diff=lfs merge=lfs -text
 # [r6:data] R6 起：招牌字形图集（离线烘焙的 SDF 页，重新烘焙整体换名）也放 Git LFS；同目录的 shop-signs-*.json 是文本，留在普通 git 里。
 central/client/public/city/signs/*.webp filter=lfs diff=lfs merge=lfs -text
 central/client/public/city/street/*.webp filter=lfs diff=lfs merge=lfs -text
+central/client/public/city/street/*.png filter=lfs diff=lfs merge=lfs -text
