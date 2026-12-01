@@ -17,18 +17,144 @@
       "depth": "sp-247dvrc.d.png"
     },
     {
-      "file": "sp-loonkee.webp",
+      "file": "sp-hingyip-e.webp",
       "a": [
-        -315.1,
-        425.6
+        -333.5,
+        405.9
       ],
       "b": [
-        -303.5,
-        422.5
+        -337.25,
+        406.96
+      ],
+      "h": 6.0,
+      "credit": "HK SW 上環 Sheung Wan 德輔道中 268 Des Voeux Road Central Shum's Building facades March 2026 N13P 01, Homm BoUretak BAORP, Wikimedia Commons, CC0",
+      "depth": "sp-hingyip-e.d.png"
+    },
+    {
+      "file": "sp-hingyip.webp",
+      "a": [
+        -337.25,
+        406.96
+      ],
+      "b": [
+        -362.9,
+        414.2
+      ],
+      "h": 6.0,
+      "credit": "HK SW 上環 Sheung Wan 德輔道中 Des Voeux Road Central building shops December 2023 R12S 01, ZhuWahDaSeeMcYanSze, Wikimedia Commons, CC0",
+      "depth": "sp-hingyip.d.png"
+    },
+    {
+      "file": "sp-kongxing.webp",
+      "a": [
+        -340.3,
+        432.3
+      ],
+      "b": [
+        -336.2,
+        431.2
+      ],
+      "h": 4.6,
+      "credit": "HK SW 上環 Sheung Wan 德輔道中 Des Voeux Road Lun Kee Building Sky Cuisine Restaurant n Wellcome Supermarket Central October 2024 R12S, PAIACM pamme 393, Wikimedia Commons, CC0",
+      "depth": "sp-kongxing.d.png"
+    },
+    {
+      "file": "sp-leefung.webp",
+      "a": [
+        -346.86,
+        434.02
+      ],
+      "b": [
+        -341.54,
+        432.63
+      ],
+      "h": 4.6,
+      "credit": "HK SW 上環 Sheung Wan 德輔道中 281 Des Voeux Road Central 豐和大廈 Fung Woo Centre shop 利豐瓷莊 Lee Fung China Ware April 2022 Px3 01, YEUNAMCHGOA 20533, Wikimedia Commons, CC BY-SA 4.0",
+      "depth": "sp-leefung.d.png"
+    },
+    {
+      "file": "sp-loonkee.webp",
+      "a": [
+        -336.2,
+        431.2
+      ],
+      "b": [
+        -324.6,
+        428.12
       ],
       "h": 14.5,
       "credit": "HK SW Des Voeux Road Central night February 2021 SS2 05, Wikimedia Commons, CC BY-SA 4.0",
       "depth": "sp-loonkee.d.png"
+    },
+    {
+      "file": "sp-maple.webp",
+      "a": [
+        -307.91,
+        423.67
+      ],
+      "b": [
+        -304.28,
+        422.69
+      ],
+      "h": 5.0,
+      "credit": "HK SW 上環 Sheung Wan 德輔道中 Des Voeux Road Central Maple clothing store September 2022 Px3 02, SOOATSIMC 223 Tsaueng TTPMRA, Wikimedia Commons, CC BY-SA 4.0",
+      "depth": "sp-maple.d.png"
+    },
+    {
+      "file": "sp-otb.webp",
+      "a": [
+        -304.28,
+        422.69
+      ],
+      "b": [
+        -299.1,
+        421.3
+      ],
+      "h": 6.1,
+      "credit": "HK SW 上環 Sheung Wan 德輔道中 265 Des Voeux Road Central 海外銀行大廈 OTB Building office main entrance April 2026 N13P 01, EWOJN alane Bosuu 038, Wikimedia Commons, CC0",
+      "depth": "sp-otb.d.png"
+    },
+    {
+      "file": "sp-pharmacy.webp",
+      "a": [
+        -353.0,
+        435.6
+      ],
+      "b": [
+        -348.7,
+        434.5
+      ],
+      "h": 5.3,
+      "credit": "HK SW 上環 Sheung Wan 德輔道中 Des Voeux Road Central shop 施德之藥房 pharmacy March 2026 N13P 08, Homm BoUretak BAORP, Wikimedia Commons, CC0",
+      "depth": "sp-pharmacy.d.png"
+    },
+    {
+      "file": "sp-shum.webp",
+      "a": [
+        -317.2,
+        401.6
+      ],
+      "b": [
+        -333.5,
+        405.9
+      ],
+      "h": 5.0,
+      "credit": "HK SW Sheung Wan 268 Des Voeux Road Central Shum Tower n shops Saturday morning March 2024 R12S, Hung Wing Sam Norman, Wikimedia Commons, CC0",
+      "depth": "sp-shum.d.png"
+    },
+    {
+      "file": "sp-wellcome.webp",
+      "a": [
+        -324.6,
+        428.12
+      ],
+      "b": [
+        -315.1,
+        425.6
+      ],
+      "h": 7.2,
+      "credit": "HK tram 95 view 德輔道中 Des Voeux Road Central November 2021 SS2 02 Wellcome Supermarket, Simiaxmhwua 00, Wikimedia Commons, CC BY-SA 4.0",
+      "depth": "sp-wellcome.d.png"
     }
   ]
 }

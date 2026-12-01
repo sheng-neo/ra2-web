@@ -66,6 +66,13 @@ function creditsPanel(meta: CityMeta, close: () => void): HTMLElement {
       link(sourceFileUrl('client/public/city/ATTRIBUTION.txt'), 'ATTRIBUTION.txt'),
       '。',
     ),
+    h(
+      'p',
+      {},
+      '樣板段（上環德輔道中）的店面貼面取自 Wikimedia Commons 上的街頭照片，按 CC BY-SA 4.0 或 CC0 授權，經裁正、調色與加工；逐張出處與作者見 ',
+      link('city/street/photos.json', 'photos.json'),
+      '。照片中出現的店名、招牌與標誌屬其各自所有人，與本作無關。',
+    ), // [slice]
     gov
       ? h(
           'p',

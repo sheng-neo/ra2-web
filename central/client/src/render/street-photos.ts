@@ -21,8 +21,8 @@ const GAIN = 0.9;
 /** 贴在墙面外多远（米），避免与墙共面闪烁。 */
 const OUT_M = 0.15;
 /** 有浮雕时墙面基准离原墙多远（米）与深度缩放。 */
-const RELIEF_BASE_M = 0.8;
-const RELIEF_SCALE = 0.55;
+const RELIEF_BASE_M = 0.6;
+const RELIEF_SCALE = 0.4;
 /** 台阶侧面（门洞侧壁、招牌侧边）压暗的倍数。 */
 const STEP_SHADE = 0.28;
 

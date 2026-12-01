@@ -154,7 +154,7 @@ export class CityRenderer {
       for (const o of objs) if (o) this.scene.add(o);
     };
 
-    void loadStreetPhotos((o) => this.scene.add(o), ground, facadeSrc?.base ?? 'city/'); // [slice] 街拍照片铺面（样板段）
+    this.streetPhotosBegin = () => void loadStreetPhotos((o) => this.scene.add(o), ground, facadeSrc?.base ?? 'city/'); // [slice] 街拍照片铺面（样板段），首帧之后才下载
     await step('生成建築', 0.72);
     const bld = buildCityBuildings(city, ground, getQuality().tier); // [r4:int] 雨篷网格（檐口贴照片）在街道建好后再建，见下
     this.buildingsUpdate = bld.update;
@@ -307,9 +307,12 @@ export class CityRenderer {
     };
   }
 
+  private streetPhotosBegin: (() => void) | null = null; // [slice]
+
   /** 首帧画完：贴面开始流式下载（不算进首帧前的数据量）。 */
   facadesBegin(): void {
     this.facades?.begin();
+    this.streetPhotosBegin?.(); // [slice]
     this.landmarks?.begin(); // [r5:landmarks] 地标真实外观也在首帧之后才下载
   }
 
