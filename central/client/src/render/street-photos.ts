@@ -51,10 +51,10 @@ export interface StreetPhotoCaps {
   relief: boolean;
 }
 
-/** 各档的份额：桌面 2 × 1280 + 4 × 512 ≈ 11.7 MB，手机 2 × 1024 + 4 × 512 ≈ 8.5 MB，LOW 1 × 512 ≈ 0.7 MB（都含 mip）。 */
+/** 各档的份额（含 mip）：桌面 2 × 1152 + 10 × 384 ≈ 11 MB，手机 2 × 1024 + 10 × 320 ≈ 8.4 MB，LOW 1 × 512 ≈ 0.7 MB。 */
 export function streetPhotoCaps(tier: 'high' | 'low', mobile: boolean): StreetPhotoCaps {
   if (tier === 'low') return { nearPx: 512, nearMax: 1, farPx: 512, farMax: 0, relief: false };
-  return mobile ? { nearPx: 1024, nearMax: 2, farPx: 512, farMax: 4, relief: true } : { nearPx: 1280, nearMax: 2, farPx: 512, farMax: 4, relief: true };
+  return mobile ? { nearPx: 1024, nearMax: 2, farPx: 320, farMax: 10, relief: true } : { nearPx: 1152, nearMax: 2, farPx: 384, farMax: 10, relief: true };
 }
 
 const NEAR_M = 70;
