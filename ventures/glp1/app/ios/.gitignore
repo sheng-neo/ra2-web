@@ -3,6 +3,7 @@ App/Pods
 App/output
 App/App/public
 DerivedData
+test-shots
 xcuserdata
 
 # Cordova plugins for Capacitor

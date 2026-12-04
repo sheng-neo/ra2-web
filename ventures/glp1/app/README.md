@@ -205,6 +205,9 @@ pnpm native:sync
 
 # 2. 为 iOS 模拟器构建 App.app（输出在已忽略的 ios/DerivedData/ 下）
 pnpm native:ios
+
+# 3. 在 iPhone 17 模拟器上跑 XCUITest 自动冒烟测试（截图导出到已忽略的 ios/test-shots/）
+pnpm native:test
 ```
 
 默认按 `Release` 配置构建，产物路径为 `ios/DerivedData/Build/Products/Release-iphonesimulator/App.app`（可通过 `IOS_CONFIGURATION=Debug pnpm native:ios` 切换）。

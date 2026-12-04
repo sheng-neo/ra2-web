@@ -1,5 +1,8 @@
 import UIKit
 import Capacitor
+#if DEBUG
+import WebKit
+#endif
 
 /// Pins the web view's top edge below the status bar / Dynamic Island while keeping
 /// the bottom edge flush with the screen so CSS `env(safe-area-inset-bottom)` handles
@@ -7,7 +10,7 @@ import Capacitor
 private final class SafeTopContainerViewController: UIViewController {
     private let bridgeViewController = CAPBridgeViewController()
 
-    private static let adaptiveBackground = UIColor { traits in
+    fileprivate static let adaptiveBackground = UIColor { traits in
         if traits.userInterfaceStyle == .dark {
             return UIColor(red: 0x1D / 255.0, green: 0x1A / 255.0, blue: 0x17 / 255.0, alpha: 1.0)
         }
@@ -54,9 +57,33 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
         guard let windowScene = scene as? UIWindowScene else { return }
 
-        window = UIWindow(windowScene: windowScene)
-        window?.rootViewController = SafeTopContainerViewController()
-        window?.makeKeyAndVisible()
+        let window = UIWindow(windowScene: windowScene)
+        self.window = window
+
+#if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("--uitest-reset") {
+            let placeholder = UIViewController()
+            placeholder.view.backgroundColor = SafeTopContainerViewController.adaptiveBackground
+            window.rootViewController = placeholder
+            window.makeKeyAndVisible()
+
+            if let bundleIdentifier = Bundle.main.bundleIdentifier {
+                UserDefaults.standard.removePersistentDomain(forName: bundleIdentifier)
+            }
+            let dataTypes = WKWebsiteDataStore.allWebsiteDataTypes()
+            WKWebsiteDataStore.default().removeData(ofTypes: dataTypes, modifiedSince: .distantPast) { [weak self] in
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    self.window?.rootViewController = SafeTopContainerViewController()
+                    SceneDelegateProxy.shared.scene(scene, willConnectTo: session, options: connectionOptions)
+                }
+            }
+            return
+        }
+#endif
+
+        window.rootViewController = SafeTopContainerViewController()
+        window.makeKeyAndVisible()
 
         SceneDelegateProxy.shared.scene(scene, willConnectTo: session, options: connectionOptions)
     }

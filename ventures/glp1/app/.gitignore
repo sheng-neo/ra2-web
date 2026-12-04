@@ -2,6 +2,7 @@ dist-artifact/
 dist-launch/
 data/
 ios/DerivedData/
+ios/test-shots/
 ios/App/build/
 ios/App/output/
 ios/App/Pods/
