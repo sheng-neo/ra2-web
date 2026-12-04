@@ -35,7 +35,7 @@
 2. `pnpm typecheck`
 3. `pnpm build`
 4. `pnpm build:launch`（结尾必须是 `check-launch: dist-launch ok (... no network calls, no source map)`）
-5. 带计数地址再构建一次，结尾必须是 `one network call site`。PowerShell 写法：`$env:VITE_COUNT_URL='/api/count'; pnpm build:launch; Remove-Item Env:VITE_COUNT_URL`。之后再跑一次第 4 条，让 `dist-launch` 回到不带计数的状态。
+5. 带计数地址再构建一次，结尾必须是 `one network call site`。Mac 上写 `VITE_COUNT_URL=/api/count pnpm build:launch`；PowerShell 写 `$env:VITE_COUNT_URL='/api/count'; pnpm build:launch; Remove-Item Env:VITE_COUNT_URL`。之后再跑一次第 4 条，让 `dist-launch` 回到不带计数的状态。
 6. `pnpm review-packet --check`（两份送审文件都要是 up to date）
 7. `node scripts/check-redlines.mjs <基准提交>`（见下面的红线）
 
