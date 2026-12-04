@@ -190,3 +190,30 @@ Until a pharmacist or physician has signed off, the launch build shows no warnin
 - "删除全部数据"和关掉计数一样，先停止计数、清空本机队列，等正在发送的那一条发完，再发删除请求，所以不会有计数在删除之后才到。
 - 部署时，把反向代理对这两个接口的访问日志关掉，不然 IP 地址会留在代理的日志里。
 - 同一条消息可能因为重试到达两次。统计时按"编号 + 事件 + 第几周 + 第几天"去重；同一个编号同一周有两条内容不同的 `logged_week` 时，取文件里靠后的那条。
+
+## 苹果端外壳
+
+用 Capacitor（Swift Package Manager）把上架版静态产物 `dist-launch/` 打包成纯本地加载的 iOS 应用。工程位于 `ios/`，仅用于模拟器构建，不包含签名团队、证书或描述文件；`capacitor.config.ts` 中的占位应用 ID（`com.example.glp1companion`）和应用名上架前需替换。
+
+前置条件：macOS、Xcode（含 iOS 模拟器运行时）与已安装的 pnpm 依赖（`pnpm install`）。无需 CocoaPods。
+
+```bash
+cd ventures/glp1/app
+
+# 1. 构建上架版并同步到 iOS 工程
+pnpm native:sync
+
+# 2. 为 iOS 模拟器构建 App.app（输出在已忽略的 ios/DerivedData/ 下）
+pnpm native:ios
+```
+
+默认按 `Release` 配置构建，产物路径为 `ios/DerivedData/Build/Products/Release-iphonesimulator/App.app`（可通过 `IOS_CONFIGURATION=Debug pnpm native:ios` 切换）。
+
+安装并打开到模拟器（以已启动的模拟器为例，可将 `booted` 换成具体模拟器 UDID）：
+
+```bash
+xcrun simctl boot "iPhone 17 Pro"
+xcrun simctl install booted ios/DerivedData/Build/Products/Release-iphonesimulator/App.app
+xcrun simctl launch booted com.example.glp1companion
+```
+

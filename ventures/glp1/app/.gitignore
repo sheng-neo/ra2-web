@@ -1,3 +1,10 @@
 dist-artifact/
 dist-launch/
 data/
+ios/DerivedData/
+ios/App/build/
+ios/App/output/
+ios/App/Pods/
+DerivedData/
+Pods/
+xcuserdata/
