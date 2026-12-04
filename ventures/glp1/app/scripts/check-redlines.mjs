@@ -44,7 +44,8 @@ const PROTECTED = [
   'ventures/glp1/docs/AI-TEAM.md',
 ];
 
-const git = (...a) => execFileSync('git', a, { encoding: 'utf8' });
+// A large buffer: a stray cache folder can add tens of thousands of untracked paths.
+const git = (...a) => execFileSync('git', a, { encoding: 'utf8', maxBuffer: 512 * 1024 * 1024 });
 const root = git('rev-parse', '--show-toplevel').trim();
 const changed = new Set(
   [git('-C', root, 'diff', '--name-only', base), git('-C', root, 'ls-files', '--others', '--exclude-standard')]
