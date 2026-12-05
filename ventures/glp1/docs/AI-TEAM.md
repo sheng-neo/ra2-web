@@ -48,6 +48,7 @@
 - 用药指南原文和规则对照：`src/core/medGuide.ts`、`src/core/guideCoverage.ts`
 - 危险症状规则、提示卡和冻结的测试句子：`src/core/triage.ts`、`src/core/alert.ts`、`src/core/triage.en.corpus.test.ts`、两个 `*.golden.hans.json`
 - 上架版开关和不联网检查：`src/core/features.ts`、`.env.launch`、`scripts/check-launch.mjs`、`scripts/check-redlines.mjs`
+- 手机提醒什么时候响、写什么：`src/core/reminders.ts` 和它的测试
 - 使用计数发什么、什么时候发：`src/core/counts.ts`、`src/web/counting.ts`、`server/count.ts`
 - 用户读到的每一句话：`src/web/i18n/`
 - 送审和法律文件：`docs/review/`、`docs/legal/`，以及本文件

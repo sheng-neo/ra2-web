@@ -24,6 +24,9 @@ const PROTECTED = [
   // Danger-symptom rules, cards and their frozen test lists.
   APP + 'src/core/triage.ts',
   APP + 'src/core/alert.ts',
+  // When a phone reminder fires and what it says.
+  APP + 'src/core/reminders.ts',
+  APP + 'src/core/reminders.test.ts',
   APP + 'src/core/triage.golden.hans.json',
   APP + 'src/core/triage.en.corpus.test.ts',
   APP + 'src/web/content/content.golden.hans.json',

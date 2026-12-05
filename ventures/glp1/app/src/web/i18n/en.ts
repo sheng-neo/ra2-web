@@ -269,6 +269,16 @@ export const en = {
   'me.reminder.body': "The most reliable way: add it to your phone's built-in calendar, which will alert you on time. The reminder does not name your medication.",
   'me.reminder.add': 'Add to phone calendar',
   'me.reminder.note': 'If you change your medication time, add it again and delete the old calendar event.',
+  // Reminders by the phone itself (the native app only). When and what a reminder says is fixed in core/reminders.ts.
+  'me.reminder.phone.title': 'Remind me on this phone',
+  'me.reminder.phone.body': 'A notification at your dose time. It does not name your medication. Reminders are set on this phone only. Nothing is sent anywhere.',
+  'me.reminder.phone.on': 'Turn on reminders',
+  'me.reminder.phone.off': 'Turn off reminders',
+  // {when} is the date and time of the next reminder, as the app writes the next dose elsewhere.
+  'me.reminder.phone.next': 'Reminders are on. Next: {when}',
+  'me.reminder.phone.none': 'Reminders are on. The next one is set after you log a dose.',
+  'me.reminder.phone.denied': 'Notifications are turned off for this app in your phone settings. Turn them on there, then try again.',
+  'me.reminder.phone.setupFirst': 'Set your medication and its time first.',
   'me.protein.title': 'Protein target',
   'me.protein.auto': 'Automatic',
   'me.protein.manual': 'Enter my own',
