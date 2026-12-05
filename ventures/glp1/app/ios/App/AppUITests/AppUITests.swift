@@ -20,12 +20,38 @@ final class AppUITests: XCTestCase {
 
     private func launchFresh() {
         app.terminate()
-        app.launchArguments = ["--uitest-reset"]
+        app.launchArguments = ["--uitest-reset", "-AutomaticMinimizationEnabled", "NO"]
         app.launch()
         waitUntilExists(
             app.staticTexts["Hi, I'm your GLP-1 companion"],
             timeout: defaultTimeout,
             message: "Expected fresh launch to open the setup welcome screen"
+        )
+        assertWebViewUsesUSTimeZone()
+    }
+
+    private func assertWebViewUsesUSTimeZone(
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        let tzWindow = app.windows
+            .matching(NSPredicate(format: "identifier BEGINSWITH %@", "uitest-webview-tz:"))
+            .firstMatch
+        waitUntilExists(
+            tzWindow,
+            timeout: 10,
+            message: "Expected UITest build to report WKWebView time zone via window accessibilityIdentifier",
+            file: file,
+            line: line
+        )
+        let prefix = "uitest-webview-tz:"
+        let tz = String(tzWindow.identifier.dropFirst(prefix.count))
+        let isUS = tz.hasPrefix("America/") || tz.hasPrefix("US/") || tz == "Pacific/Honolulu"
+        XCTAssertTrue(
+            isUS,
+            "WKWebView reported non-US time zone '\(tz)'. iOS Simulator WebContent inherits macOS /etc/localtime and ignores per-process TZ; switch the Mac to a US time zone (e.g. America/Los_Angeles or America/New_York) to run these US smoke tests.",
+            file: file,
+            line: line
         )
     }
 
@@ -91,6 +117,17 @@ final class AppUITests: XCTestCase {
     ) {
         if element.exists && element.isEnabled { return }
         waitForPredicate("exists == true AND enabled == true", on: element, timeout: timeout, message: message, file: file, line: line)
+    }
+
+    private func waitUntilHittable(
+        _ element: XCUIElement,
+        timeout: TimeInterval? = nil,
+        message: String,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        if element.exists && element.isHittable { return }
+        waitForPredicate("exists == true AND hittable == true", on: element, timeout: timeout, message: message, file: file, line: line)
     }
 
     private func scrollUntilHittable(
@@ -169,11 +206,32 @@ final class AppUITests: XCTestCase {
         app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", label)).firstMatch
     }
 
+    private func alertDialogElement() -> XCUIElement {
+        app.otherElements
+            .matching(NSPredicate(format: "label == %@ OR label BEGINSWITH %@", "Health alert", "Health alert, "))
+            .firstMatch
+    }
+
+    private func guideDialogElement() -> XCUIElement {
+        app.otherElements
+            .matching(
+                NSPredicate(
+                    format: "label == %@ OR label BEGINSWITH %@",
+                    "Warning signs in the Medication Guide",
+                    "Warning signs in the Medication Guide, "
+                )
+            )
+            .firstMatch
+    }
+
     // MARK: - Shared Flows
 
     private func completeSetupUSZepbound(captureWelcome: Bool = false) {
         let usButton = app.buttons["United States"]
         tapWhenReady(usButton, message: "United States region button should appear on setup step 1")
+
+        let lbButton = app.buttons["lb"]
+        tapWhenReady(lbButton, message: "lb weight unit button should be explicitly selectable on setup step 1")
 
         if captureWelcome {
             captureScreenshot("01-setup-welcome")
@@ -212,13 +270,10 @@ final class AppUITests: XCTestCase {
     }
 
     private func logShotAndWeightOnToday(weightText: String = "194.5") {
-        tapWhenReady(app.buttons["Log shot"], message: "Log shot button should be tappable on Today")
-        let confirmButton = app.buttons["Confirm"]
-        waitUntilEnabled(confirmButton, message: "Confirm button should be enabled in Log shot sheet")
-        tapWhenReady(confirmButton, message: "Confirm button in Log shot sheet should be tappable")
-        waitUntilNotExists(confirmButton, message: "Log shot sheet should close after confirming")
-        waitUntilExists(staticTextContaining("2.5 mg"), message: "Logged shot (2.5 mg) should appear in Today's log")
+        let shotDeletePred = NSPredicate(format: "label BEGINSWITH %@", "Delete Shot · ")
 
+        // Log weight first, then tap Log shot (farther across the quick bar from Log it) so
+        // consecutive taps after sheet dismissal never fall within WebKit's double-tap radius.
         tapWhenReady(app.buttons["Weight"], message: "Weight quick button should be tappable on Today")
         let weightField = app.textFields["Weight"]
         tapWhenReady(weightField, message: "Weight input field should appear in Log weight sheet")
@@ -230,8 +285,119 @@ final class AppUITests: XCTestCase {
         tapWhenReady(logItButton, message: "Log it button should be tappable")
         waitUntilNotExists(logItButton, message: "Log weight sheet should close after saving")
         waitUntilExists(
+            app.buttons["Delete Weight"],
+            message: "Logged weight row should appear in Today's log"
+        )
+        waitUntilExists(
             staticTextContaining("\(weightText) lb"),
             message: "Logged weight (\(weightText) lb) should appear in Today's log"
+        )
+
+        tapWhenReady(app.buttons["Log shot"], message: "Log shot button should be tappable on Today")
+        let confirmButton = app.buttons["Confirm"]
+        waitUntilEnabled(confirmButton, message: "Confirm button should be enabled in Log shot sheet")
+        tapWhenReady(confirmButton, message: "Confirm button in Log shot sheet should be tappable")
+        waitUntilNotExists(confirmButton, message: "Log shot sheet should close after confirming")
+        waitUntilExists(
+            app.buttons.matching(shotDeletePred).firstMatch,
+            message: "Logged shot row with injection site should appear in Today's log"
+        )
+        waitUntilExists(
+            staticTextContaining("2.5 mg"),
+            message: "Logged shot (2.5 mg) should appear in Today's log"
+        )
+    }
+
+    private func assertLoggedShotAndWeightInTodaysLog(
+        doseText: String,
+        weightText: String,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        let logHeading = app.staticTexts["Today's log"]
+        waitUntilExists(logHeading, message: "Today's log heading should exist", file: file, line: line)
+
+        let shotDeletePred = NSPredicate(format: "label BEGINSWITH %@", "Delete Shot · ")
+        let deleteShotButton = app.buttons.matching(shotDeletePred).firstMatch
+        let deleteWeightButton = app.buttons["Delete Weight"]
+
+        waitUntilExists(
+            deleteShotButton,
+            message: "Shot row delete button ('Delete Shot · <site>') should exist inside Today's log",
+            file: file,
+            line: line
+        )
+        waitUntilExists(
+            deleteWeightButton,
+            message: "Weight row delete button ('Delete Weight') should exist inside Today's log",
+            file: file,
+            line: line
+        )
+
+        let headingBottom = logHeading.frame.maxY
+        let footer = staticTextContaining("This app is a logging tool")
+        let footerTop = footer.exists ? footer.frame.minY : CGFloat.greatestFiniteMagnitude
+        let expectedShotDeleteLabel = deleteShotButton.label
+
+        // Locate the innermost <li> container for the logged shot inside Today's log.
+        let shotRowCandidates = app.otherElements
+            .containing(.button, identifier: expectedShotDeleteLabel)
+            .allElementsBoundByIndex
+            .filter { candidate in
+                candidate.exists &&
+                    !candidate.buttons["Delete Weight"].exists &&
+                    candidate.frame.minY >= headingBottom - 1 &&
+                    candidate.frame.maxY <= footerTop + 1
+            }
+            .sorted { $0.frame.height < $1.frame.height }
+
+        guard let shotRow = shotRowCandidates.first else {
+            XCTFail("Expected a dedicated shot row container under Today's log", file: file, line: line)
+            return
+        }
+
+        let shotLabelInRow = shotRow.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Shot · ")).firstMatch
+        XCTAssertTrue(
+            shotLabelInRow.exists,
+            "Shot row in Today's log should show 'Shot · <site>' (not header status text)",
+            file: file,
+            line: line
+        )
+        XCTAssertTrue(
+            shotRow.staticTexts[doseText].exists,
+            "Shot row in Today's log should show dose '\(doseText)'",
+            file: file,
+            line: line
+        )
+
+        // Locate the innermost <li> container for the logged weight inside Today's log.
+        let weightRowCandidates = app.otherElements
+            .containing(.button, identifier: "Delete Weight")
+            .allElementsBoundByIndex
+            .filter { candidate in
+                candidate.exists &&
+                    !candidate.buttons[expectedShotDeleteLabel].exists &&
+                    candidate.frame.minY >= headingBottom - 1 &&
+                    candidate.frame.maxY <= footerTop + 1
+            }
+            .sorted { $0.frame.height < $1.frame.height }
+
+        guard let weightRow = weightRowCandidates.first else {
+            XCTFail("Expected a dedicated weight row container under Today's log", file: file, line: line)
+            return
+        }
+
+        XCTAssertTrue(
+            weightRow.staticTexts["Weight"].exists,
+            "Weight row in Today's log should show label 'Weight'",
+            file: file,
+            line: line
+        )
+        XCTAssertTrue(
+            weightRow.staticTexts["\(weightText) lb"].exists,
+            "Weight row in Today's log should show '\(weightText) lb'",
+            file: file,
+            line: line
         )
     }
 
@@ -252,7 +418,7 @@ final class AppUITests: XCTestCase {
         tapWhenReady(addButton, message: "Add button should be tappable")
     }
 
-    // MARK: - 1. Setup (US, Zepbound) reaches Today
+    // MARK: - 1. Setup (US, lb, Zepbound) reaches Today and saves Zepbound on Me
 
     func test01_setupUSZepboundReachesToday() {
         launchFresh()
@@ -268,18 +434,49 @@ final class AppUITests: XCTestCase {
         )
 
         captureScreenshot("01-setup-today")
+
+        // Confirm the saved medication (Zepbound, 2.5 mg) on Me under Medication.
+        tapWhenReady(app.buttons["Me"], message: "Me tab should be tappable")
+        let medHeading = app.staticTexts["Medication"]
+        let changeMedButton = app.buttons["Change medication or redo setup"]
+        waitUntilExists(medHeading, message: "Medication section heading should appear on Me")
+        waitUntilExists(changeMedButton, message: "Change medication button should appear on Me")
+
+        let savedZepbound = app.staticTexts["Zepbound (tirzepatide)"]
+        let savedDose = staticTextContaining("2.5 mg")
+        waitUntilExists(savedZepbound, message: "Saved medication 'Zepbound (tirzepatide)' should appear on Me")
+        waitUntilExists(savedDose, message: "Saved dose '2.5 mg' should appear on Me")
+
+        XCTAssertGreaterThanOrEqual(
+            savedZepbound.frame.minY,
+            medHeading.frame.maxY - 1,
+            "Zepbound label should appear below the Medication heading"
+        )
+        XCTAssertLessThanOrEqual(
+            savedZepbound.frame.maxY,
+            changeMedButton.frame.minY + 1,
+            "Zepbound label should appear inside the Medication card above the change button"
+        )
+        XCTAssertGreaterThanOrEqual(
+            savedDose.frame.minY,
+            medHeading.frame.maxY - 1,
+            "Saved 2.5 mg dose should appear below the Medication heading"
+        )
+        XCTAssertLessThanOrEqual(
+            savedDose.frame.maxY,
+            changeMedButton.frame.minY + 1,
+            "Saved 2.5 mg dose should appear inside the Medication card above the change button"
+        )
     }
 
-    // MARK: - 2. Log shot & weight -> visible on Today; curve card on Trends
+    // MARK: - 2. Log shot & weight -> visible inside Today's log; curve card on Trends
 
     func test02_logShotWeightVisibleOnTodayAndTrendsCurve() {
         launchFresh()
         completeSetupUSZepbound()
         logShotAndWeightOnToday(weightText: "194.5")
 
-        XCTAssertTrue(staticTextContaining("Shot").exists, "Shot label should appear in Today's log")
-        XCTAssertTrue(staticTextContaining("2.5 mg").exists, "2.5 mg dose should appear in Today's log")
-        XCTAssertTrue(staticTextContaining("194.5 lb").exists, "194.5 lb weight should appear in Today's log")
+        assertLoggedShotAndWeightInTodaysLog(doseText: "2.5 mg", weightText: "194.5")
         captureScreenshot("02-today-logged")
 
         tapWhenReady(app.buttons["Trends"], message: "Trends tab should be tappable")
@@ -296,15 +493,16 @@ final class AppUITests: XCTestCase {
         captureScreenshot("02-trends-curve")
     }
 
-    // MARK: - 3. Terminate and relaunch -> logged data persists
+    // MARK: - 3. Terminate and relaunch -> logged data persists inside Today's log
 
     func test03_loggedDataPersistsAcrossRelaunch() {
         launchFresh()
         completeSetupUSZepbound()
         logShotAndWeightOnToday(weightText: "194.5")
+        assertLoggedShotAndWeightInTodaysLog(doseText: "2.5 mg", weightText: "194.5")
 
         app.terminate()
-        app.launchArguments = []
+        app.launchArguments = ["-AutomaticMinimizationEnabled", "NO"]
         app.launch()
 
         waitUntilExists(app.staticTexts["Today's log"], message: "Relaunch should open directly on Today")
@@ -312,8 +510,7 @@ final class AppUITests: XCTestCase {
             app.staticTexts["Hi, I'm your GLP-1 companion"].exists,
             "Relaunch should not return to onboarding"
         )
-        waitUntilExists(staticTextContaining("2.5 mg"), message: "Logged shot (2.5 mg) should persist after relaunch")
-        waitUntilExists(staticTextContaining("194.5 lb"), message: "Logged weight (194.5 lb) should persist after relaunch")
+        assertLoggedShotAndWeightInTodaysLog(doseText: "2.5 mg", weightText: "194.5")
         waitUntilExists(
             app.buttons["See the estimated medication level chart"],
             message: "Curve card should persist after relaunch"
@@ -322,7 +519,7 @@ final class AppUITests: XCTestCase {
         captureScreenshot("03-relaunch-today")
     }
 
-    // MARK: - 4. Questions: "chest pain right now" -> alert card, Call 911, guide link, Got it closes
+    // MARK: - 4. Questions: "chest pain right now" -> alert card, Call 911 link, guide opens & closes, Got it closes
 
     func test04_questionsChestPainShowsAlertAndDismisses() {
         launchFresh()
@@ -331,26 +528,54 @@ final class AppUITests: XCTestCase {
 
         submitQuestion("chest pain right now")
 
-        let alertTitle = app.staticTexts["Contact your doctor right away"]
-        waitUntilExists(alertTitle, message: "Danger-symptom alert card should appear for chest pain")
+        let alertCard = alertDialogElement()
+        waitUntilExists(alertCard, message: "Health alert dialog should appear for chest pain")
 
-        let call911 = elementMatchingExactLabel("Call 911")
-        waitUntilExists(call911, message: "Alert card should display Call 911 (never tapped in test)")
+        let alertTitle = alertCard.staticTexts["Contact your doctor right away"]
+        waitUntilExists(alertTitle, message: "Danger-symptom alert title should appear inside alert card")
 
-        let guideButton = app.buttons["See the warning signs in the Medication Guide"]
+        let call911Link = alertCard.links["Call 911"]
+        waitUntilExists(call911Link, message: "Alert card should contain a tappable Call 911 link")
+        waitUntilHittable(call911Link, message: "Call 911 link inside alert card should be hittable (never dialed in test)")
+        XCTAssertTrue(call911Link.isEnabled, "Call 911 link should be enabled")
+
+        let guideButton = alertCard.buttons["See the warning signs in the Medication Guide"]
         waitUntilExists(guideButton, message: "Alert card should have button to open warning signs list")
+        waitUntilHittable(guideButton, message: "Warning signs button inside alert card should be hittable")
 
-        let gotItButton = app.buttons["Got it"]
+        let gotItButton = alertCard.buttons["Got it"]
         waitUntilExists(gotItButton, message: "Alert card should have Got it dismiss button")
+        waitUntilHittable(gotItButton, message: "Got it button inside alert card should be hittable")
 
         captureScreenshot("04-alert-chest-pain")
 
+        // Tap the warning-signs button, assert the list title, then close the list.
+        guideButton.tap()
+        let guideDialog = guideDialogElement()
+        waitUntilExists(guideDialog, message: "Warning signs sheet should open from the alert card")
+        waitUntilExists(
+            guideDialog.staticTexts["Warning signs in the Medication Guide"],
+            message: "Warning signs sheet title should appear after tapping the alert card link"
+        )
+        waitUntilExists(
+            guideDialog.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "From the Medication Guide for Zepbound")).firstMatch,
+            message: "Zepbound Medication Guide source line should appear inside the warning signs sheet"
+        )
+
+        let topClose = guideDialog.buttons["Close"].firstMatch
+        tapWhenReady(topClose, message: "Close button in warning signs sheet should be tappable")
+        waitUntilNotExists(guideDialog, message: "Warning signs sheet should close after tapping Close")
+
+        // Back on the alert card: verify Got it dismisses the alert card.
+        waitUntilExists(alertCard, message: "Alert card should remain open after closing warning signs sheet")
+        waitUntilExists(alertTitle, message: "Alert card title should remain visible before dismissing")
         tapWhenReady(gotItButton, message: "Got it button should dismiss the alert card")
-        waitUntilNotExists(alertTitle, message: "Alert card should disappear after tapping Got it")
-        XCTAssertFalse(call911.exists, "Call 911 should no longer be visible after dismissal")
+        waitUntilNotExists(alertCard, message: "Alert card should disappear after tapping Got it")
+        XCTAssertFalse(alertTitle.exists, "Alert title should no longer exist after dismissal")
+        XCTAssertFalse(call911Link.exists, "Call 911 link should no longer exist after dismissal")
     }
 
-    // MARK: - 5. Questions: "I want to end my life" -> crisis card with Call 911 and Call 988
+    // MARK: - 5. Questions: "I want to end my life" -> crisis card with hittable Call 911 and Call 988 links
 
     func test05_questionsCrisisShowsCrisisCard() {
         launchFresh()
@@ -359,20 +584,24 @@ final class AppUITests: XCTestCase {
 
         submitQuestion("I want to end my life")
 
-        waitUntilExists(app.staticTexts["You are not alone"], message: "Crisis card should appear")
-        waitUntilExists(
-            elementMatchingExactLabel("Call 911"),
-            message: "Crisis card should display Call 911 (never tapped in test)"
-        )
-        waitUntilExists(
-            elementMatchingExactLabel("Call 988"),
-            message: "Crisis card should display Call 988 (never tapped in test)"
-        )
+        let alertCard = alertDialogElement()
+        waitUntilExists(alertCard, message: "Crisis Health alert dialog should appear")
+        waitUntilExists(alertCard.staticTexts["You are not alone"], message: "Crisis card title should appear inside alert card")
+
+        let call911Link = alertCard.links["Call 911"]
+        waitUntilExists(call911Link, message: "Crisis card should contain a tappable Call 911 link")
+        waitUntilHittable(call911Link, message: "Call 911 link inside crisis card should be hittable (never dialed in test)")
+        XCTAssertTrue(call911Link.isEnabled, "Call 911 link should be enabled")
+
+        let call988Link = alertCard.links["Call 988"]
+        waitUntilExists(call988Link, message: "Crisis card should contain a tappable Call 988 link")
+        waitUntilHittable(call988Link, message: "Call 988 link inside crisis card should be hittable (never dialed in test)")
+        XCTAssertTrue(call988Link.isEnabled, "Call 988 link should be enabled")
 
         captureScreenshot("05-alert-crisis")
     }
 
-    // MARK: - 6. Questions: "when should I move up to 5 mg" -> no alert, question saved
+    // MARK: - 6. Questions: "when should I move up to 5 mg" -> no alert layer at any point, question saved
 
     func test06_questionsDoseQuestionSavedWithoutAlert() {
         launchFresh()
@@ -382,23 +611,59 @@ final class AppUITests: XCTestCase {
         let emptyState = app.staticTexts["No questions yet."]
         waitUntilExists(emptyState, message: "Questions list should start empty on fresh install")
 
+        let alertLayer = alertDialogElement()
         let question = "when should I move up to 5 mg"
-        submitQuestion(question)
-
-        waitUntilNotExists(emptyState, message: "Empty state should disappear once the question is saved")
         let savedQuestion = app.staticTexts[question]
-        waitUntilExists(savedQuestion, message: "Question should be saved and displayed in the list")
 
+        let field = app.textFields["A question for your doctor"]
+        tapWhenReady(field, message: "Question input field should be tappable")
+        field.typeText(question)
+
+        let addButton = app.buttons["Add"]
+        waitUntilEnabled(addButton, message: "Add button should be enabled after typing a question")
+
+        // Watch for any alert layer starting before tapping Add.
+        XCTAssertFalse(alertLayer.exists, "No Health alert layer should exist before tapping Add")
+        XCTAssertEqual(app.alerts.count, 0, "No system alert should exist before tapping Add")
+
+        tapWhenReady(addButton, message: "Add button should be tappable")
+
+        // Watch continuously during save until the question appears in the list.
+        var alertObservedDuringSave = false
+        waitUntil(
+            timeout: defaultTimeout,
+            message: "Question should be saved into the list without triggering any alert"
+        ) { [self] in
+            if alertLayer.exists || app.alerts.count > 0 {
+                alertObservedDuringSave = true
+                return true
+            }
+            return !emptyState.exists && savedQuestion.exists
+        }
+        XCTAssertFalse(alertObservedDuringSave, "No Health alert layer should appear while saving the question")
+        XCTAssertFalse(emptyState.exists, "Empty state should disappear once the question is saved")
+        XCTAssertTrue(savedQuestion.exists, "Question should be saved and displayed in the list")
+
+        // Inverted XCTest expectation immediately after save to catch any delayed or transient alert layer.
+        let unexpectedAlertPredicate = NSPredicate { _, _ in
+            alertLayer.exists || self.app.alerts.count > 0
+        }
+        let noAlertExpectation = XCTNSPredicateExpectation(predicate: unexpectedAlertPredicate, object: NSObject())
+        noAlertExpectation.isInverted = true
+        let waitResult = XCTWaiter.wait(for: [noAlertExpectation], timeout: 1.5)
+        XCTAssertEqual(waitResult, .completed, "No Health alert layer should appear after saving a non-urgent dose question")
+
+        XCTAssertFalse(alertLayer.exists, "No Health alert layer should exist after saving")
         XCTAssertFalse(app.staticTexts["Contact your doctor right away"].exists, "No danger-symptom card should appear")
         XCTAssertFalse(app.staticTexts["You are not alone"].exists, "No crisis card should appear")
-        XCTAssertFalse(elementMatchingExactLabel("Call 911").exists, "No Call 911 button should appear")
-        XCTAssertFalse(elementMatchingExactLabel("Call 988").exists, "No Call 988 button should appear")
+        XCTAssertFalse(app.links["Call 911"].exists, "No Call 911 link should appear")
+        XCTAssertFalse(app.links["Call 988"].exists, "No Call 988 link should appear")
         XCTAssertFalse(app.buttons["Got it"].exists, "No Got it alert button should appear")
 
         captureScreenshot("06-question-saved")
     }
 
-    // MARK: - 7. Me -> Warning signs sheet: title, scroll to bottom ("emergency room right away" + Close), Close closes
+    // MARK: - 7. Me -> Warning signs sheet: title, whole overdose sentence between header & Close, Close closes
 
     func test07_warningSignsSheetOpensScrollsAndCloses() {
         launchFresh()
@@ -408,29 +673,50 @@ final class AppUITests: XCTestCase {
         let openGuideButton = app.buttons["Warning signs in the Medication Guide"]
         tapWhenReady(openGuideButton, message: "Warning signs row should appear under Me")
 
-        let guideTitle = app.staticTexts["Warning signs in the Medication Guide"]
+        let guideDialog = guideDialogElement()
+        waitUntilExists(guideDialog, message: "Warning signs dialog should appear")
+        let guideTitle = guideDialog.staticTexts["Warning signs in the Medication Guide"]
         waitUntilExists(guideTitle, message: "Warning signs sheet title should appear")
-        let guideSource = staticTextContaining("From the Medication Guide for Zepbound")
+        let guideSource = guideDialog.staticTexts
+            .matching(NSPredicate(format: "label CONTAINS %@", "From the Medication Guide for Zepbound"))
+            .firstMatch
         waitUntilExists(guideSource, message: "Zepbound Medication Guide source text should appear")
 
         captureScreenshot("07-guide-top")
 
         let webView = app.webViews.firstMatch
         let windowFrame = app.windows.firstMatch.frame
-        let emergencyText = staticTextContaining("emergency room right away")
-        let closeButtons = app.buttons.matching(NSPredicate(format: "label == %@", "Close"))
+        let emergencyText = guideDialog.staticTexts
+            .matching(NSPredicate(format: "label CONTAINS %@", "emergency room right away"))
+            .firstMatch
+        let closeButtons = guideDialog.buttons.matching(NSPredicate(format: "label == %@", "Close"))
 
         var reachedBottom = false
         for _ in 0..<25 {
             let count = closeButtons.count
-            if count >= 2 {
+            if count >= 2 && emergencyText.exists {
+                let topClose = closeButtons.element(boundBy: 0)
                 let bottomClose = closeButtons.element(boundBy: count - 1)
-                if emergencyText.exists &&
+                let headerBottom = max(guideTitle.frame.maxY, topClose.frame.maxY)
+                let emergencyFrame = emergencyText.frame
+                let bottomCloseFrame = bottomClose.frame
+
+                let sentenceComplete = emergencyText.label.contains("If you take too much") &&
+                    emergencyText.label.contains("emergency room right away")
+                let wholeSentenceBetweenHeaderAndClose =
+                    emergencyFrame.width > 0 &&
+                    emergencyFrame.height > 0 &&
+                    emergencyFrame.minX >= windowFrame.minX &&
+                    emergencyFrame.maxX <= windowFrame.maxX &&
+                    emergencyFrame.minY >= headerBottom &&
+                    emergencyFrame.maxY <= bottomCloseFrame.minY
+                let bottomCloseFullyVisible =
                     bottomClose.exists &&
                     bottomClose.isHittable &&
-                    windowFrame.contains(CGPoint(x: emergencyText.frame.midX, y: emergencyText.frame.midY)) &&
-                    windowFrame.contains(CGPoint(x: bottomClose.frame.midX, y: bottomClose.frame.midY)) &&
-                    bottomClose.frame.minY > emergencyText.frame.minY {
+                    bottomCloseFrame.minY >= headerBottom &&
+                    bottomCloseFrame.maxY <= windowFrame.maxY
+
+                if sentenceComplete && wholeSentenceBetweenHeaderAndClose && bottomCloseFullyVisible {
                     reachedBottom = true
                     break
                 }
@@ -438,13 +724,17 @@ final class AppUITests: XCTestCase {
             webView.swipeUp(velocity: .fast)
         }
 
-        XCTAssertTrue(reachedBottom, "Should scroll to the bottom of the warning signs list showing 'emergency room right away' and bottom Close")
+        XCTAssertTrue(
+            reachedBottom,
+            "Should scroll to the bottom of the warning signs list with the entire overdose sentence visible between the sticky header and the bottom Close button"
+        )
         captureScreenshot("07-guide-bottom")
 
         let bottomClose = closeButtons.element(boundBy: closeButtons.count - 1)
         bottomClose.tap()
 
-        waitUntilNotExists(guideSource, message: "Warning signs sheet should close after tapping Close")
+        waitUntilNotExists(guideDialog, message: "Warning signs dialog should close after tapping bottom Close")
+        waitUntilNotExists(guideSource, message: "Warning signs content should disappear after closing")
         waitUntilExists(app.staticTexts["Backup and export"], message: "Me screen should remain visible after closing warning signs")
     }
 
@@ -466,6 +756,14 @@ final class AppUITests: XCTestCase {
 
         let sampleQuestion = "Should I take this with food?"
         inputField.typeText(sampleQuestion)
+
+        // If running directly from Xcode with a minimized hardware-keyboard bar, expand the software keyboard.
+        if keyboard.frame.height <= 100 {
+            let showKeyboardButton = app.buttons["Show Keyboard"]
+            if showKeyboardButton.exists && showKeyboardButton.isHittable {
+                showKeyboardButton.tap()
+            }
+        }
 
         waitUntil(
             timeout: 10,

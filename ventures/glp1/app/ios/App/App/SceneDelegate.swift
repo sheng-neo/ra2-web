@@ -1,6 +1,6 @@
 import UIKit
 import Capacitor
-#if DEBUG
+#if DEBUG && targetEnvironment(simulator) && UITEST_RESET
 import WebKit
 #endif
 
@@ -9,6 +9,9 @@ import WebKit
 /// the home indicator without modifying `src/`.
 private final class SafeTopContainerViewController: UIViewController {
     private let bridgeViewController = CAPBridgeViewController()
+#if DEBUG && targetEnvironment(simulator) && UITEST_RESET
+    private var webViewLoadingObservation: NSKeyValueObservation?
+#endif
 
     fileprivate static let adaptiveBackground = UIColor { traits in
         if traits.userInterfaceStyle == .dark {
@@ -48,7 +51,35 @@ private final class SafeTopContainerViewController: UIViewController {
         ])
 
         bridgeViewController.didMove(toParent: self)
+
+#if DEBUG && targetEnvironment(simulator) && UITEST_RESET
+        if Bundle.main.bundleIdentifier == "com.example.glp1companion.uitest",
+           let webView = bridgeViewController.webView {
+            webViewLoadingObservation = webView.observe(\.isLoading, options: [.initial, .new]) { [weak self] _, _ in
+                self?.publishWebViewTimeZoneIfNeeded()
+            }
+        }
+#endif
     }
+
+#if DEBUG && targetEnvironment(simulator) && UITEST_RESET
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        publishWebViewTimeZoneIfNeeded()
+    }
+
+    private func publishWebViewTimeZoneIfNeeded() {
+        guard Bundle.main.bundleIdentifier == "com.example.glp1companion.uitest",
+              let webView = bridgeViewController.webView,
+              !webView.isLoading else { return }
+        webView.evaluateJavaScript("Intl.DateTimeFormat().resolvedOptions().timeZone || ''") { [weak self] value, _ in
+            guard let tz = value as? String, !tz.isEmpty else { return }
+            DispatchQueue.main.async {
+                self?.view.window?.accessibilityIdentifier = "uitest-webview-tz:\(tz)"
+            }
+        }
+    }
+#endif
 }
 
 class SceneDelegate: UIResponder, UIWindowSceneDelegate {
@@ -60,8 +91,9 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         let window = UIWindow(windowScene: windowScene)
         self.window = window
 
-#if DEBUG
-        if ProcessInfo.processInfo.arguments.contains("--uitest-reset") {
+#if DEBUG && targetEnvironment(simulator) && UITEST_RESET
+        if Bundle.main.bundleIdentifier == "com.example.glp1companion.uitest",
+           ProcessInfo.processInfo.arguments.contains("--uitest-reset") {
             let placeholder = UIViewController()
             placeholder.view.backgroundColor = SafeTopContainerViewController.adaptiveBackground
             window.rootViewController = placeholder

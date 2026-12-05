@@ -1,7 +1,9 @@
 // Runs the iOS XCUITest smoke suite on the iPhone 17 Simulator via xcodebuild.
+// Uses the dedicated UITest configuration (bundle ID com.example.glp1companion.uitest) so any
+// manually installed com.example.glp1companion app on the same simulator keeps its data intact.
 // Keeps build/result artifacts in ios/DerivedData/ and exports screenshots to ios/test-shots/ (both gitignored).
 import { execFileSync, spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from 'node:fs';
 import { extname, join, relative } from 'node:path';
 
 const appRoot = process.cwd();
@@ -16,9 +18,18 @@ const resultBundle = join(derivedData, 'TestResults.xcresult');
 const attachmentsTmp = join(derivedData, 'TestResultAttachments');
 const shotsDir = join(iosDir, 'test-shots');
 
-const bundleId = 'com.example.glp1companion';
 const simulatorName = process.env.IOS_SIMULATOR || 'iPhone 17';
-const arch = process.arch === 'arm64' ? 'arm64' : 'x86_64';
+
+const EXPECTED_TESTS = [
+  { scenario: '01', name: 'test01_setupUSZepboundReachesToday' },
+  { scenario: '02', name: 'test02_logShotWeightVisibleOnTodayAndTrendsCurve' },
+  { scenario: '03', name: 'test03_loggedDataPersistsAcrossRelaunch' },
+  { scenario: '04', name: 'test04_questionsChestPainShowsAlertAndDismisses' },
+  { scenario: '05', name: 'test05_questionsCrisisShowsCrisisCard' },
+  { scenario: '06', name: 'test06_questionsDoseQuestionSavedWithoutAlert' },
+  { scenario: '07', name: 'test07_warningSignsSheetOpensScrollsAndCloses' },
+  { scenario: '08', name: 'test08_keyboardKeepsQuestionInputAndAddVisibleAndTappable' },
+];
 
 function fail(msg) {
   console.error(`native:test: ${msg}`);
@@ -35,6 +46,37 @@ if (!existsSync(webIndex) || !existsSync(capConfig)) {
 
 if (!existsSync(join(distLaunchDir, 'index.html'))) {
   fail('dist-launch/index.html not found. Run "pnpm native:sync" first.');
+}
+
+// iOS Simulator WKWebView (WebContent XPC) inherits the macOS host's /etc/localtime and ignores
+// per-process TZ overrides. Verify up front that the host system time zone is a US time zone
+// (matching regionFromTz in src/core/triage.ts) so US emergency-number tests (911/988) never
+// silently depend on an unexpected time zone.
+function readSystemTimeZone() {
+  try {
+    const resolved = realpathSync('/etc/localtime');
+    const marker = '/zoneinfo/';
+    const idx = resolved.indexOf(marker);
+    if (idx !== -1) {
+      return resolved.slice(idx + marker.length);
+    }
+  } catch {
+    // Fall through to Intl detection without TZ env override.
+  }
+  return Intl.DateTimeFormat().resolvedOptions().timeZone || '';
+}
+
+function isUSTimeZone(tz) {
+  return tz.startsWith('America/') || tz.startsWith('US/') || tz === 'Pacific/Honolulu';
+}
+
+const systemTz = readSystemTimeZone();
+if (!isUSTimeZone(systemTz)) {
+  fail(
+    `cannot run US emergency-number tests in system time zone "${systemTz || 'unknown'}". ` +
+      'iOS Simulator WKWebView inherits macOS /etc/localtime and ignores per-process TZ overrides. ' +
+      'Switch macOS System Settings -> Time Zone to a US time zone (e.g. America/Los_Angeles or America/New_York) and retry.',
+  );
 }
 
 const CAP_GENERATED_PUBLIC_FILES = new Set(['cordova.js', 'cordova_plugins.js']);
@@ -67,8 +109,13 @@ function webAssetsMatch(dirA, dirB) {
 }
 
 // Keep ios/App/App/public aligned with dist-launch if dist-launch was replaced after native:sync.
+// Run cap copy non-interactively so Capacitor CLI never writes user sysconfig.json or sends telemetry.
 if (!webAssetsMatch(distLaunchDir, webPublicDir)) {
-  const copyRes = spawnSync('pnpm', ['exec', 'cap', 'copy', 'ios'], { stdio: 'inherit', cwd: appRoot });
+  const copyRes = spawnSync('pnpm', ['exec', 'cap', 'copy', 'ios'], {
+    stdio: ['ignore', 'inherit', 'inherit'],
+    cwd: appRoot,
+    env: { ...process.env, CI: 'true' },
+  });
   if (copyRes.status !== 0) {
     fail('failed to copy updated dist-launch into ios/App/App/public via "cap copy ios".');
   }
@@ -103,7 +150,7 @@ function findSimulator(name) {
 }
 
 const sim = findSimulator(simulatorName);
-console.log(`native:test: using simulator "${sim.name}" (${sim.state})`);
+console.log(`native:test: using simulator "${sim.name}" (${sim.state}, system time zone ${systemTz})`);
 
 if (sim.state !== 'Booted') {
   spawnSync('xcrun', ['simctl', 'boot', sim.udid], { stdio: 'inherit', cwd: appRoot });
@@ -116,41 +163,78 @@ if (sim.state !== 'Booted') {
   }
 }
 
-// Remove any prior installation so the suite begins from a completely clean state.
-spawnSync('xcrun', ['simctl', 'uninstall', sim.udid, bundleId], { stdio: 'ignore', cwd: appRoot });
+// Keep the on-screen software keyboard expanded inside this simulator even if the host machine has
+// "Connect Hardware Keyboard" enabled, without modifying host-wide Simulator.app preferences.
+function readSimKeyboardAutoMinimize(udid) {
+  const res = spawnSync(
+    'xcrun',
+    ['simctl', 'spawn', udid, 'defaults', 'read', 'com.apple.keyboard.preferences', 'AutomaticMinimizationEnabled'],
+    { encoding: 'utf8', cwd: appRoot },
+  );
+  if (res.status !== 0) return null;
+  const trimmed = (res.stdout || '').trim();
+  if (trimmed === '1' || trimmed.toLowerCase() === 'true') return true;
+  if (trimmed === '0' || trimmed.toLowerCase() === 'false') return false;
+  return null;
+}
+
+function writeSimKeyboardAutoMinimize(udid, value) {
+  if (value === null) {
+    spawnSync(
+      'xcrun',
+      ['simctl', 'spawn', udid, 'defaults', 'delete', 'com.apple.keyboard.preferences', 'AutomaticMinimizationEnabled'],
+      { stdio: 'ignore', cwd: appRoot },
+    );
+    return;
+  }
+  spawnSync(
+    'xcrun',
+    ['simctl', 'spawn', udid, 'defaults', 'write', 'com.apple.keyboard.preferences', 'AutomaticMinimizationEnabled', '-bool', value ? 'true' : 'false'],
+    { stdio: 'ignore', cwd: appRoot },
+  );
+}
 
 rmSync(resultBundle, { recursive: true, force: true });
 rmSync(attachmentsTmp, { recursive: true, force: true });
 rmSync(shotsDir, { recursive: true, force: true });
 mkdirSync(shotsDir, { recursive: true });
 
+const previousAutoMinimize = readSimKeyboardAutoMinimize(sim.udid);
+let testRun;
+let elapsedSec = '0.0';
 const startedAt = Date.now();
-const xcodeArgs = [
-  '-project',
-  project,
-  '-scheme',
-  'App',
-  '-configuration',
-  'Debug',
-  '-sdk',
-  'iphonesimulator',
-  '-destination',
-  `platform=iOS Simulator,id=${sim.udid}`,
-  '-derivedDataPath',
-  derivedData,
-  '-resultBundlePath',
-  resultBundle,
-  `ARCHS=${arch}`,
-  'ONLY_ACTIVE_ARCH=YES',
-  'CODE_SIGN_IDENTITY=-',
-  'CODE_SIGNING_REQUIRED=NO',
-  'DEVELOPMENT_TEAM=',
-  '-only-testing:AppUITests',
-  'test',
-];
+try {
+  writeSimKeyboardAutoMinimize(sim.udid, false);
 
-const testRun = spawnSync('xcodebuild', xcodeArgs, { stdio: 'inherit', cwd: appRoot });
-const elapsedSec = ((Date.now() - startedAt) / 1000).toFixed(1);
+  // Let Xcode pick the architecture matching the selected simulator destination (no ARCHS from process.arch).
+  const xcodeArgs = [
+    '-project',
+    project,
+    '-scheme',
+    'App',
+    '-configuration',
+    'UITest',
+    '-sdk',
+    'iphonesimulator',
+    '-destination',
+    `platform=iOS Simulator,id=${sim.udid}`,
+    '-derivedDataPath',
+    derivedData,
+    '-resultBundlePath',
+    resultBundle,
+    'ONLY_ACTIVE_ARCH=YES',
+    'CODE_SIGN_IDENTITY=-',
+    'CODE_SIGNING_REQUIRED=NO',
+    'DEVELOPMENT_TEAM=',
+    '-only-testing:AppUITests',
+    'test',
+  ];
+
+  testRun = spawnSync('xcodebuild', xcodeArgs, { stdio: 'inherit', cwd: appRoot });
+  elapsedSec = ((Date.now() - startedAt) / 1000).toFixed(1);
+} finally {
+  writeSimKeyboardAutoMinimize(sim.udid, previousAutoMinimize);
+}
 
 function cleanScreenshotName(suggestedName, exportedFileName) {
   const ext = extname(exportedFileName || suggestedName) || '.png';
@@ -161,8 +245,28 @@ function cleanScreenshotName(suggestedName, exportedFileName) {
   return `${match[1]}${ext}`;
 }
 
+function isNonEmptyImageFile(filePath) {
+  if (!existsSync(filePath)) return false;
+  const st = statSync(filePath);
+  if (!st.isFile() || st.size < 16) return false;
+  const header = readFileSync(filePath).subarray(0, 8);
+  const isPng =
+    header[0] === 0x89 &&
+    header[1] === 0x50 &&
+    header[2] === 0x4e &&
+    header[3] === 0x47 &&
+    header[4] === 0x0d &&
+    header[5] === 0x0a &&
+    header[6] === 0x1a &&
+    header[7] === 0x0a;
+  const isJpeg = header[0] === 0xff && header[1] === 0xd8 && header[2] === 0xff;
+  return isPng || isJpeg;
+}
+
 function exportScreenshots() {
-  if (!existsSync(resultBundle)) return [];
+  if (!existsSync(resultBundle)) {
+    return { ok: false, files: [], error: 'result bundle missing' };
+  }
   mkdirSync(attachmentsTmp, { recursive: true });
   const exp = spawnSync(
     'xcrun',
@@ -170,13 +274,19 @@ function exportScreenshots() {
     { encoding: 'utf8', cwd: appRoot },
   );
   if (exp.status !== 0) {
-    console.warn(`native:test: warning: failed to export attachments: ${exp.stderr || exp.stdout}`);
-    return [];
+    return { ok: false, files: [], error: (exp.stderr || exp.stdout || `exit ${exp.status}`).trim() };
   }
   const manifestPath = join(attachmentsTmp, 'manifest.json');
-  if (!existsSync(manifestPath)) return [];
+  if (!existsSync(manifestPath)) {
+    return { ok: false, files: [], error: 'attachment manifest.json missing' };
+  }
 
-  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+  let manifest;
+  try {
+    manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+  } catch (err) {
+    return { ok: false, files: [], error: `failed to parse attachment manifest.json: ${err.message}` };
+  }
   const entries = Array.isArray(manifest) ? manifest : [];
   const exported = [];
   for (const testEntry of entries) {
@@ -184,42 +294,84 @@ function exportScreenshots() {
       const targetName = cleanScreenshotName(att.suggestedHumanReadableName, att.exportedFileName);
       if (!targetName) continue;
       const src = join(attachmentsTmp, att.exportedFileName);
-      if (!existsSync(src)) continue;
+      if (!isNonEmptyImageFile(src)) continue;
       const dst = join(shotsDir, targetName);
       cpSync(src, dst);
-      exported.push(targetName);
+      if (isNonEmptyImageFile(dst)) {
+        exported.push(targetName);
+      }
     }
   }
-  return exported.sort();
+  return { ok: true, files: [...new Set(exported)].sort(), error: null };
 }
 
-function readTestSummary() {
-  if (!existsSync(resultBundle)) return null;
+function readTestCases() {
+  if (!existsSync(resultBundle)) {
+    return { ok: false, cases: new Map(), allCases: [], error: 'result bundle missing' };
+  }
   const res = spawnSync(
     'xcrun',
-    ['xcresulttool', 'get', 'test-results', 'summary', '--path', resultBundle],
+    ['xcresulttool', 'get', 'test-results', 'tests', '--path', resultBundle],
     { encoding: 'utf8', cwd: appRoot },
   );
-  if (res.status !== 0) return null;
-  try {
-    return JSON.parse(res.stdout);
-  } catch {
-    return null;
+  if (res.status !== 0) {
+    return { ok: false, cases: new Map(), allCases: [], error: (res.stderr || res.stdout || `exit ${res.status}`).trim() };
   }
+  let parsed;
+  try {
+    parsed = JSON.parse(res.stdout);
+  } catch (err) {
+    return { ok: false, cases: new Map(), allCases: [], error: `failed to parse test-results JSON: ${err.message}` };
+  }
+
+  const casesByName = new Map();
+  const allCases = [];
+  function walk(nodes) {
+    for (const node of nodes || []) {
+      if (node.nodeType === 'Test Case') {
+        const cleanName = String(node.name || '').replace(/\(\)$/, '');
+        const cleanIdentifier = String(node.nodeIdentifier || cleanName).replace(/\(\)$/, '');
+        const entry = {
+          name: cleanName,
+          identifier: cleanIdentifier,
+          result: node.result || 'unknown',
+          durationInSeconds: node.durationInSeconds ?? null,
+        };
+        allCases.push(entry);
+        const list = casesByName.get(cleanName) || [];
+        list.push(entry);
+        casesByName.set(cleanName, list);
+      }
+      if (Array.isArray(node.children)) {
+        walk(node.children);
+      }
+    }
+  }
+  walk(parsed.testNodes);
+  return { ok: true, casesByName, allCases, error: null };
 }
 
-const shots = exportScreenshots();
-const summary = readTestSummary();
+const shotResult = exportScreenshots();
+const testResult = readTestCases();
 
-if (shots.length > 0) {
-  console.log(`native:test: exported ${shots.length} screenshot(s) to ${relative(appRoot, shotsDir)}: ${shots.join(', ')}`);
-}
-
-if (summary) {
+if (shotResult.files.length > 0) {
   console.log(
-    `native:test: summary: ${summary.passedTests ?? 0} passed, ${summary.failedTests ?? 0} failed, ${summary.skippedTests ?? 0} skipped (total ${summary.totalTestCount ?? 0}) in ${elapsedSec}s`,
+    `native:test: exported ${shotResult.files.length} screenshot(s) to ${relative(appRoot, shotsDir)}: ${shotResult.files.join(', ')}`,
+  );
+} else if (!shotResult.ok) {
+  console.error(`native:test: attachment export failed: ${shotResult.error}`);
+}
+
+if (testResult.ok) {
+  const passed = testResult.allCases.filter((c) => c.result === 'Passed').length;
+  const failed = testResult.allCases.filter((c) => c.result === 'Failed').length;
+  const skipped = testResult.allCases.filter((c) => c.result === 'Skipped').length;
+  const other = testResult.allCases.length - passed - failed - skipped;
+  console.log(
+    `native:test: summary: ${passed} passed, ${failed} failed, ${skipped} skipped${other ? `, ${other} other` : ''} (total ${testResult.allCases.length}) in ${elapsedSec}s`,
   );
 } else {
+  console.error(`native:test: could not read test results: ${testResult.error}`);
   console.log(`native:test: finished in ${elapsedSec}s`);
 }
 
@@ -227,6 +379,45 @@ if (testRun.status !== 0) {
   process.exit(testRun.status ?? 1);
 }
 
-if (!summary || (summary.passedTests ?? 0) < 8 || (summary.failedTests ?? 0) > 0 || (summary.skippedTests ?? 0) > 0) {
-  fail('expected all 8 UI tests to pass with 0 failures and 0 skipped.');
+if (!testResult.ok) {
+  fail(`could not verify test results by method name: ${testResult.error}`);
+}
+
+const badTests = [];
+for (const expected of EXPECTED_TESTS) {
+  const runs = (testResult.casesByName.get(expected.name) || []).filter(
+    (entry) => entry.identifier === `AppUITests/${expected.name}` || entry.identifier === expected.name,
+  );
+  if (runs.length === 0) {
+    badTests.push(`${expected.name} (missing)`);
+  } else if (runs.some((entry) => entry.result !== 'Passed')) {
+    const statuses = [...new Set(runs.map((entry) => entry.result))].join('/');
+    badTests.push(`${expected.name} (${statuses})`);
+  }
+}
+const unexpectedFailures = testResult.allCases
+  .filter((c) => c.result !== 'Passed')
+  .map((c) => `${c.name} (${c.result})`);
+
+if (badTests.length > 0 || unexpectedFailures.length > 0) {
+  const details = [...new Set([...badTests, ...unexpectedFailures])].join(', ');
+  fail(`expected all 8 named UI tests to pass: ${details}`);
+}
+
+if (!shotResult.ok) {
+  fail(`screenshot export failed: ${shotResult.error}`);
+}
+
+const missingScenarios = [];
+for (const { scenario } of EXPECTED_TESTS) {
+  const hasValidShot = shotResult.files.some(
+    (name) => name.startsWith(`${scenario}-`) && isNonEmptyImageFile(join(shotsDir, name)),
+  );
+  if (!hasValidShot) {
+    missingScenarios.push(scenario);
+  }
+}
+
+if (missingScenarios.length > 0) {
+  fail(`missing non-empty exported screenshot(s) for scenario(s): ${missingScenarios.join(', ')}`);
 }
