@@ -1,6 +1,7 @@
 import UIKit
 import Capacitor
 #if DEBUG && targetEnvironment(simulator) && UITEST_RESET
+import UserNotifications
 import WebKit
 #endif
 
@@ -11,6 +12,8 @@ private final class SafeTopContainerViewController: UIViewController {
     private let bridgeViewController = CAPBridgeViewController()
 #if DEBUG && targetEnvironment(simulator) && UITEST_RESET
     private var webViewLoadingObservation: NSKeyValueObservation?
+    private var pendingProbeView: UIView?
+    private var pendingProbeTimer: Timer?
 #endif
 
     fileprivate static let adaptiveBackground = UIColor { traits in
@@ -58,14 +61,24 @@ private final class SafeTopContainerViewController: UIViewController {
             webViewLoadingObservation = webView.observe(\.isLoading, options: [.initial, .new]) { [weak self] _, _ in
                 self?.publishWebViewTimeZoneIfNeeded()
             }
+            if ProcessInfo.processInfo.arguments.contains("--uitest-probe-notifications") {
+                installPendingNotificationsProbe()
+            }
         }
 #endif
     }
 
 #if DEBUG && targetEnvironment(simulator) && UITEST_RESET
+    deinit {
+        pendingProbeTimer?.invalidate()
+    }
+
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         publishWebViewTimeZoneIfNeeded()
+        if pendingProbeView != nil {
+            refreshPendingNotificationsProbe()
+        }
     }
 
     private func publishWebViewTimeZoneIfNeeded() {
@@ -76,6 +89,65 @@ private final class SafeTopContainerViewController: UIViewController {
             guard let tz = value as? String, !tz.isEmpty else { return }
             DispatchQueue.main.async {
                 self?.view.window?.accessibilityIdentifier = "uitest-webview-tz:\(tz)"
+            }
+        }
+    }
+
+    private func installPendingNotificationsProbe() {
+        let probe = UIView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
+        probe.backgroundColor = .clear
+        probe.isUserInteractionEnabled = false
+        probe.isAccessibilityElement = true
+        probe.accessibilityIdentifier = "uitest-pending-probe"
+        probe.accessibilityValue = "{\"count\":-1,\"items\":[]}"
+        view.addSubview(probe)
+        pendingProbeView = probe
+        refreshPendingNotificationsProbe()
+        pendingProbeTimer = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: true) { [weak self] _ in
+            self?.refreshPendingNotificationsProbe()
+        }
+    }
+
+    private func refreshPendingNotificationsProbe() {
+        guard Bundle.main.bundleIdentifier == "com.example.glp1companion.uitest" else { return }
+        UNUserNotificationCenter.current().getPendingNotificationRequests { [weak self] requests in
+            let sorted = requests.sorted { (Int($0.identifier) ?? 0) < (Int($1.identifier) ?? 0) }
+            let items: [[String: Any]] = sorted.map { req in
+                var fireAtMs: Int64 = 0
+                if let trigger = req.trigger as? UNTimeIntervalNotificationTrigger,
+                   let date = trigger.nextTriggerDate() {
+                    fireAtMs = Int64((date.timeIntervalSince1970 * 1000.0).rounded())
+                } else if let trigger = req.trigger as? UNCalendarNotificationTrigger,
+                          let date = trigger.nextTriggerDate() {
+                    fireAtMs = Int64((date.timeIntervalSince1970 * 1000.0).rounded())
+                }
+                var entry: [String: Any] = [
+                    "id": req.identifier,
+                    "title": req.content.title,
+                    "body": req.content.body,
+                    "hasSound": req.content.sound != nil,
+                    "attachments": req.content.attachments.count,
+                    "category": req.content.categoryIdentifier,
+                    "repeats": req.trigger?.repeats ?? false,
+                    "fireAtMs": fireAtMs,
+                ]
+                if let badge = req.content.badge {
+                    entry["badge"] = badge.intValue
+                }
+                return entry
+            }
+            let payload: [String: Any] = [
+                "count": sorted.count,
+                "items": items,
+            ]
+            guard let data = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]),
+                  let json = String(data: data, encoding: .utf8) else { return }
+            if let cachesDir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first {
+                let snapshotUrl = cachesDir.appendingPathComponent("uitest-pending-notifications.json")
+                try? data.write(to: snapshotUrl, options: .atomic)
+            }
+            DispatchQueue.main.async {
+                self?.pendingProbeView?.accessibilityValue = json
             }
         }
     }
@@ -102,6 +174,9 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             if let bundleIdentifier = Bundle.main.bundleIdentifier {
                 UserDefaults.standard.removePersistentDomain(forName: bundleIdentifier)
             }
+            let center = UNUserNotificationCenter.current()
+            center.removeAllPendingNotificationRequests()
+            center.removeAllDeliveredNotifications()
             let dataTypes = WKWebsiteDataStore.allWebsiteDataTypes()
             WKWebsiteDataStore.default().removeData(ofTypes: dataTypes, modifiedSince: .distantPast) { [weak self] in
                 DispatchQueue.main.async {

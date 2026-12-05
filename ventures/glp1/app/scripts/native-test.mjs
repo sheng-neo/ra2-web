@@ -15,9 +15,12 @@ const webIndex = join(webPublicDir, 'index.html');
 const capConfig = join(iosDir, 'App', 'App', 'capacitor.config.json');
 const derivedData = join(iosDir, 'DerivedData');
 const resultBundle = join(derivedData, 'TestResults.xcresult');
+const resultBundleMain = join(derivedData, 'TestResults-main.xcresult');
+const resultBundleDeny = join(derivedData, 'TestResults-deny.xcresult');
 const attachmentsTmp = join(derivedData, 'TestResultAttachments');
 const shotsDir = join(iosDir, 'test-shots');
 
+const UITEST_BUNDLE_ID = 'com.example.glp1companion.uitest';
 const simulatorName = process.env.IOS_SIMULATOR || 'iPhone 17';
 
 const EXPECTED_TESTS = [
@@ -29,7 +32,13 @@ const EXPECTED_TESTS = [
   { scenario: '06', name: 'test06_questionsDoseQuestionSavedWithoutAlert' },
   { scenario: '07', name: 'test07_warningSignsSheetOpensScrollsAndCloses' },
   { scenario: '08', name: 'test08_keyboardKeepsQuestionInputAndAddVisibleAndTappable' },
+  { scenario: '09', name: 'test09_phoneRemindersAllowShowsNext' },
+  { scenario: '10', name: 'test10_phoneRemindersTurnOffRestoresToggle' },
+  { scenario: '11', name: 'test11_phoneRemindersDenyShowsDeniedAndStaysOff' },
 ];
+
+const BATCH_MAIN_TESTS = EXPECTED_TESTS.slice(0, 10).map((t) => `AppUITests/AppUITests/${t.name}`);
+const BATCH_DENY_TESTS = EXPECTED_TESTS.slice(10).map((t) => `AppUITests/AppUITests/${t.name}`);
 
 function fail(msg) {
   console.error(`native:test: ${msg}`);
@@ -195,46 +204,108 @@ function writeSimKeyboardAutoMinimize(udid, value) {
 }
 
 rmSync(resultBundle, { recursive: true, force: true });
+rmSync(resultBundleMain, { recursive: true, force: true });
+rmSync(resultBundleDeny, { recursive: true, force: true });
 rmSync(attachmentsTmp, { recursive: true, force: true });
 rmSync(shotsDir, { recursive: true, force: true });
 mkdirSync(shotsDir, { recursive: true });
 
+// Resets notification authorization back to notDetermined for the dedicated UITest bundle only.
+// Never touches com.example.glp1companion.
+function resetUITestBundlePermissions(udid) {
+  spawnSync('xcrun', ['simctl', 'uninstall', udid, UITEST_BUNDLE_ID], { stdio: 'ignore', cwd: appRoot });
+}
+
+const commonXcodeArgs = [
+  '-project',
+  project,
+  '-scheme',
+  'App',
+  '-configuration',
+  'UITest',
+  '-sdk',
+  'iphonesimulator',
+  '-destination',
+  `platform=iOS Simulator,id=${sim.udid}`,
+  '-derivedDataPath',
+  derivedData,
+  'ONLY_ACTIVE_ARCH=YES',
+  'CODE_SIGN_IDENTITY=-',
+  'CODE_SIGNING_REQUIRED=NO',
+  'DEVELOPMENT_TEAM=',
+];
+
 const previousAutoMinimize = readSimKeyboardAutoMinimize(sim.udid);
-let testRun;
+let buildStatus = 0;
+let mainRunStatus = 0;
+let denyRunStatus = 0;
 let elapsedSec = '0.0';
 const startedAt = Date.now();
 try {
   writeSimKeyboardAutoMinimize(sim.udid, false);
 
-  // Let Xcode pick the architecture matching the selected simulator destination (no ARCHS from process.arch).
-  const xcodeArgs = [
-    '-project',
-    project,
-    '-scheme',
-    'App',
-    '-configuration',
-    'UITest',
-    '-sdk',
-    'iphonesimulator',
-    '-destination',
-    `platform=iOS Simulator,id=${sim.udid}`,
-    '-derivedDataPath',
-    derivedData,
-    '-resultBundlePath',
-    resultBundle,
-    'ONLY_ACTIVE_ARCH=YES',
-    'CODE_SIGN_IDENTITY=-',
-    'CODE_SIGNING_REQUIRED=NO',
-    'DEVELOPMENT_TEAM=',
-    '-only-testing:AppUITests',
-    'test',
-  ];
+  const buildRun = spawnSync('xcodebuild', [...commonXcodeArgs, 'build-for-testing'], {
+    stdio: 'inherit',
+    cwd: appRoot,
+  });
+  buildStatus = buildRun.status ?? 1;
 
-  testRun = spawnSync('xcodebuild', xcodeArgs, { stdio: 'inherit', cwd: appRoot });
+  if (buildStatus === 0) {
+    // Batch 1 (tests 01..10): fresh notification authorization state so test09 sees the system prompt.
+    resetUITestBundlePermissions(sim.udid);
+    const mainRun = spawnSync(
+      'xcodebuild',
+      [
+        ...commonXcodeArgs,
+        '-resultBundlePath',
+        resultBundleMain,
+        ...BATCH_MAIN_TESTS.map((id) => `-only-testing:${id}`),
+        'test-without-building',
+      ],
+      { stdio: 'inherit', cwd: appRoot },
+    );
+    mainRunStatus = mainRun.status ?? 1;
+
+    // Batch 2 (test 11): reset UITest bundle again so test11 also sees the real system prompt and taps Don't Allow.
+    resetUITestBundlePermissions(sim.udid);
+    const denyRun = spawnSync(
+      'xcodebuild',
+      [
+        ...commonXcodeArgs,
+        '-resultBundlePath',
+        resultBundleDeny,
+        ...BATCH_DENY_TESTS.map((id) => `-only-testing:${id}`),
+        'test-without-building',
+      ],
+      { stdio: 'inherit', cwd: appRoot },
+    );
+    denyRunStatus = denyRun.status ?? 1;
+  }
+
   elapsedSec = ((Date.now() - startedAt) / 1000).toFixed(1);
 } finally {
   writeSimKeyboardAutoMinimize(sim.udid, previousAutoMinimize);
 }
+
+if (buildStatus !== 0) {
+  process.exit(buildStatus);
+}
+
+const existingBundles = [resultBundleMain, resultBundleDeny].filter((p) => existsSync(p));
+if (existingBundles.length === 2) {
+  const mergeRes = spawnSync(
+    'xcrun',
+    ['xcresulttool', 'merge', ...existingBundles, '--output-path', resultBundle],
+    { encoding: 'utf8', cwd: appRoot },
+  );
+  if (mergeRes.status !== 0) {
+    fail(`failed to merge result bundles: ${(mergeRes.stderr || mergeRes.stdout || `exit ${mergeRes.status}`).trim()}`);
+  }
+} else if (existingBundles.length === 1) {
+  cpSync(existingBundles[0], resultBundle, { recursive: true });
+}
+
+const testRun = { status: mainRunStatus !== 0 ? mainRunStatus : denyRunStatus };
 
 function cleanScreenshotName(suggestedName, exportedFileName) {
   const ext = extname(exportedFileName || suggestedName) || '.png';
@@ -401,7 +472,7 @@ const unexpectedFailures = testResult.allCases
 
 if (badTests.length > 0 || unexpectedFailures.length > 0) {
   const details = [...new Set([...badTests, ...unexpectedFailures])].join(', ');
-  fail(`expected all 8 named UI tests to pass: ${details}`);
+  fail(`expected all ${EXPECTED_TESTS.length} named UI tests to pass: ${details}`);
 }
 
 if (!shotResult.ok) {

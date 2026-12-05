@@ -118,4 +118,9 @@ export interface Profile {
    * questions existed, or by a build that does not ask them. Read it through cleanSetupAnswers().
    */
   setupAnswers?: SetupAnswers;
+  /**
+   * Whether local phone reminders are turned on (native app only). Missing on older profiles
+   * means off.
+   */
+  phoneReminders?: boolean;
 }

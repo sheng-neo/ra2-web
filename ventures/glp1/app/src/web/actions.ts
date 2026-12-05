@@ -10,11 +10,15 @@ import { storedKg } from '../core/units';
 import { base, db, requestPersist, restore, softDelete, type RecordTable } from './db';
 import { features } from './features';
 import { msg, type MsgRef } from './i18n/translate';
+import { syncReminders } from './reminders';
 import { setUi, toast } from './store';
 
 function undoable(table: RecordTable, id: string, text: MsgRef): void {
   toast(text, () => {
-    void softDelete(table, id).then(() => toast(msg('toast.undone')));
+    void softDelete(table, id).then(() => {
+      if (table === 'doses') void syncReminders();
+      toast(msg('toast.undone'));
+    });
   });
   void requestPersist();
 }
@@ -32,6 +36,7 @@ export async function addDose(p: Profile, d: { drugId: string; amount: number; u
   if (p.regimen && p.regimen.status === 'not_started') {
     await db.profile.update('me', { regimen: { ...p.regimen, status: 'escalating' } });
   }
+  void syncReminders();
 }
 
 // Every weight saved from the screens goes through storedKg (core/units.ts).
@@ -109,9 +114,22 @@ export async function ackTriage(rowId: string | null): Promise<void> {
 
 export async function deleteRecord(table: RecordTable, id: string): Promise<void> {
   await softDelete(table, id);
-  toast(msg('toast.deleted'), () => void restore(table, id));
+  if (table === 'doses') void syncReminders();
+  toast(msg('toast.deleted'), () => {
+    void restore(table, id).then(() => {
+      if (table === 'doses') void syncReminders();
+    });
+  });
 }
 
 export async function updateProfile(patch: Partial<Profile>): Promise<void> {
   await db.profile.update('me', patch);
+  if (
+    patch.regimen !== undefined ||
+    patch.lang !== undefined ||
+    patch.tz !== undefined ||
+    patch.phoneReminders !== undefined
+  ) {
+    void syncReminders({ cancelIfOff: patch.phoneReminders === false });
+  }
 }

@@ -894,3 +894,13 @@ html:lang(en),
 .triage .guide-open {
   margin: 4px 0 10px;
 }
+/* Local phone reminders section inside the Reminders card (native app only). */
+.reminder-phone {
+  border-top: 1px solid var(--line);
+  margin-top: 14px;
+  padding-top: 12px;
+}
+.reminder-phone h4 {
+  font-size: 0.95rem;
+  margin: 0 0 0.35rem;
+}

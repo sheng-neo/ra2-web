@@ -7,6 +7,7 @@ import { startCounting } from './counting';
 import { features } from './features';
 import { applyDocumentLang, translate } from './i18n';
 import { savedLang } from './lang';
+import { startReminders } from './reminders';
 import './styles.css';
 
 async function boot() {
@@ -30,6 +31,8 @@ async function boot() {
   );
   // Anonymous counts, where the build has them and the person said yes (see counting.ts).
   if (features.anonymousCounts) startCounting();
+  // Local phone reminders in the native app (no-op in a browser, never prompts at boot).
+  startReminders();
 }
 void boot();
 

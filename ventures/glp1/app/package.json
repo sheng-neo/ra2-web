@@ -25,6 +25,7 @@
     "@anthropic-ai/sdk": "^1.11.0",
     "@capacitor/core": "^8.6.3",
     "@capacitor/ios": "^8.6.3",
+    "@capacitor/local-notifications": "^8.3.1",
     "@hono/node-server": "^1.14.0",
     "dexie": "^4.0.11",
     "dexie-react-hooks": "^4.4.0",

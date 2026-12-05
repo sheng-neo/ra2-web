@@ -18,9 +18,13 @@ final class AppUITests: XCTestCase {
 
     // MARK: - Launch & Wait Helpers (no fixed sleep, no coordinate taps)
 
-    private func launchFresh() {
+    private func launchFresh(probeNotifications: Bool = false) {
         app.terminate()
-        app.launchArguments = ["--uitest-reset", "-AutomaticMinimizationEnabled", "NO"]
+        var args = ["--uitest-reset", "-AutomaticMinimizationEnabled", "NO"]
+        if probeNotifications {
+            args.append("--uitest-probe-notifications")
+        }
+        app.launchArguments = args
         app.launch()
         waitUntilExists(
             app.staticTexts["Hi, I'm your GLP-1 companion"],
@@ -804,5 +808,261 @@ final class AppUITests: XCTestCase {
             app.staticTexts[sampleQuestion],
             message: "Tapping Add while keyboard is visible should save the question"
         )
+    }
+
+    // MARK: - Phone Reminders Helpers
+
+    private func springboardAlert() -> XCUIElement {
+        XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
+    }
+
+    private func openMePhoneRemindersSection(
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        tapWhenReady(app.buttons["Me"], message: "Me tab should be tappable", file: file, line: line)
+        waitUntilExists(app.staticTexts["Reminders"], message: "Reminders card should appear on Me", file: file, line: line)
+        let phoneHeading = app.staticTexts["Remind me on this phone"]
+        waitUntilExists(
+            phoneHeading,
+            message: "Native app should show 'Remind me on this phone' inside the Reminders card",
+            file: file,
+            line: line
+        )
+        let webView = app.webViews.firstMatch
+        let turnOnButton = app.buttons["Turn on reminders"]
+        let turnOffButton = app.buttons["Turn off reminders"]
+        let targetButton = turnOnButton.exists ? turnOnButton : turnOffButton
+        if webView.exists && targetButton.exists && !targetButton.isHittable {
+            scrollUntilHittable(targetButton, in: webView, maxSwipes: 6)
+        }
+    }
+
+    private func readPendingNotificationsSnapshot() -> (count: Int, items: [[String: Any]])? {
+        let probe = app.otherElements["uitest-pending-probe"]
+        guard probe.exists,
+              let raw = probe.value as? String,
+              let data = raw.data(using: .utf8),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let count = json["count"] as? Int,
+              let items = json["items"] as? [[String: Any]] else {
+            return nil
+        }
+        return (count, items)
+    }
+
+    @discardableResult
+    private func waitForPendingNotificationCount(
+        _ expectedCount: Int,
+        timeout: TimeInterval = 15,
+        message: String,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) -> [[String: Any]] {
+        var matched: [[String: Any]] = []
+        waitUntil(timeout: timeout, message: message, file: file, line: line) { [self] in
+            guard let snap = readPendingNotificationsSnapshot(), snap.count == expectedCount else {
+                return false
+            }
+            matched = snap.items
+            return true
+        }
+        return matched
+    }
+
+    private func tapSpringboardAlertButton(
+        _ alert: XCUIElement,
+        allow: Bool,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        let labels = allow
+            ? ["Allow", "允许", "允許"]
+            : ["Don\u{2019}t Allow", "Don't Allow", "不允许", "不允許"]
+        let button = alert.buttons
+            .matching(NSPredicate(format: "label IN %@", labels))
+            .firstMatch
+        waitUntilExists(
+            button,
+            timeout: 10,
+            message: "Expected '\(allow ? "Allow" : "Don't Allow")' button in iOS notification permission alert (labels: \(labels))",
+            file: file,
+            line: line
+        )
+        button.tap()
+        waitUntilNotExists(
+            alert,
+            timeout: 10,
+            message: "iOS notification permission alert should dismiss after tapping button",
+            file: file,
+            line: line
+        )
+    }
+
+    // MARK: - 9. Me -> Turn on reminders -> system permission prompt -> Allow -> "Reminders are on. Next: ..."
+
+    func test09_phoneRemindersAllowShowsNext() {
+        launchFresh(probeNotifications: true)
+        XCTAssertFalse(
+            springboardAlert().exists,
+            "Notification permission alert must not appear on app launch"
+        )
+        completeSetupUSZepbound()
+        XCTAssertFalse(
+            springboardAlert().exists,
+            "Notification permission alert must not appear immediately after setup"
+        )
+
+        openMePhoneRemindersSection()
+
+        let turnOnButton = app.buttons["Turn on reminders"]
+        waitUntilHittable(turnOnButton, message: "Turn on reminders button should be hittable on Me")
+        XCTAssertTrue(turnOnButton.isEnabled, "Turn on reminders button should be enabled after setup")
+        XCTAssertFalse(app.buttons["Turn off reminders"].exists, "Turn off reminders button should not exist while off")
+
+        turnOnButton.tap()
+
+        let permissionAlert = springboardAlert()
+        waitUntilExists(
+            permissionAlert,
+            timeout: 15,
+            message: "Tapping Turn on reminders should trigger the iOS system notification permission alert"
+        )
+        tapSpringboardAlertButton(permissionAlert, allow: true)
+
+        let turnOffButton = app.buttons["Turn off reminders"]
+        let nextLine = staticTextContaining("Reminders are on. Next: ")
+        waitUntilExists(turnOffButton, message: "Turn off reminders button should appear after allowing notifications")
+        waitUntilExists(nextLine, message: "Should display 'Reminders are on. Next: ...' after allowing notifications")
+        XCTAssertFalse(
+            staticTextContaining("Notifications are turned off").exists,
+            "Denied message must not appear after allowing notifications"
+        )
+
+        let pending = waitForPendingNotificationCount(
+            12,
+            message: "Weekly schedule should register 12 pending local notifications in UNUserNotificationCenter"
+        )
+        XCTAssertLessThanOrEqual(pending.count, 60, "Pending notifications must never exceed 60")
+        for item in pending {
+            XCTAssertEqual(item["title"] as? String, "Time to log your shot", "Shot reminder title must match reminderText")
+            XCTAssertEqual(item["body"] as? String, "Open the app to log it.", "Shot reminder body must match reminderText")
+            XCTAssertEqual(item["repeats"] as? Bool, false, "Notifications must not use system repeating triggers")
+            XCTAssertEqual(item["attachments"] as? Int, 0, "Notifications must not carry image attachments")
+            XCTAssertEqual(item["category"] as? String, "", "Notifications must not attach action buttons")
+            XCTAssertNil(item["badge"], "Notifications must not set a badge number")
+        }
+
+        // Scroll slightly if needed so the status text below the button is clearly visible in the screenshot.
+        let webView = app.webViews.firstMatch
+        if webView.exists && !nextLine.isHittable {
+            scrollUntilHittable(nextLine, in: webView, maxSwipes: 3)
+        }
+        captureScreenshot("09-reminders-on")
+    }
+
+    // MARK: - 10. Turn off reminders -> cancels pending notifications and restores Turn on reminders
+
+    func test10_phoneRemindersTurnOffRestoresToggle() {
+        launchFresh(probeNotifications: true)
+        completeSetupUSZepbound()
+        openMePhoneRemindersSection()
+
+        let turnOnButton = app.buttons["Turn on reminders"]
+        let turnOffButton = app.buttons["Turn off reminders"]
+        tapWhenReady(turnOnButton, message: "Turn on reminders button should be tappable")
+
+        // If permission has not been granted yet in this simulator session, allow it; otherwise wait for ON state.
+        let permissionAlert = springboardAlert()
+        waitUntil(
+            timeout: 15,
+            message: "Expected either the system permission alert or Reminders to turn on"
+        ) {
+            permissionAlert.exists || turnOffButton.exists
+        }
+        if permissionAlert.exists {
+            tapSpringboardAlertButton(permissionAlert, allow: true)
+        }
+
+        waitUntilExists(turnOffButton, message: "Turn off reminders button should appear when reminders are on")
+        waitUntilExists(
+            staticTextContaining("Reminders are on. Next: "),
+            message: "Next reminder text should appear before turning off"
+        )
+        waitForPendingNotificationCount(
+            12,
+            message: "Should have 12 pending notifications before turning off"
+        )
+
+        tapWhenReady(turnOffButton, message: "Turn off reminders button should be tappable")
+
+        waitUntilExists(
+            turnOnButton,
+            message: "Turning off reminders should restore the 'Turn on reminders' button"
+        )
+        waitUntilHittable(
+            turnOnButton,
+            message: "Restored 'Turn on reminders' button should be hittable"
+        )
+        XCTAssertTrue(turnOnButton.isEnabled, "Restored 'Turn on reminders' button should be enabled")
+        XCTAssertFalse(turnOffButton.exists, "Turn off reminders button should disappear after turning off")
+        XCTAssertFalse(
+            staticTextContaining("Reminders are on.").exists,
+            "Active reminder status text should disappear after turning off"
+        )
+        waitForPendingNotificationCount(
+            0,
+            message: "Turning off reminders must cancel all pending notifications (0 remaining)"
+        )
+
+        captureScreenshot("10-reminders-off")
+    }
+
+    // MARK: - 11. System permission prompt -> Don't Allow -> shows denied text, switch stays off, 0 pending
+
+    func test11_phoneRemindersDenyShowsDeniedAndStaysOff() {
+        launchFresh(probeNotifications: true)
+        XCTAssertFalse(
+            springboardAlert().exists,
+            "Notification permission alert must not appear on app launch"
+        )
+        completeSetupUSZepbound()
+        openMePhoneRemindersSection()
+
+        let turnOnButton = app.buttons["Turn on reminders"]
+        tapWhenReady(turnOnButton, message: "Turn on reminders button should be tappable")
+
+        let permissionAlert = springboardAlert()
+        waitUntilExists(
+            permissionAlert,
+            timeout: 15,
+            message: "Tapping Turn on reminders should trigger the iOS system notification permission alert"
+        )
+        tapSpringboardAlertButton(permissionAlert, allow: false)
+
+        let deniedText = app.staticTexts[
+            "Notifications are turned off for this app in your phone settings. Turn them on there, then try again."
+        ]
+        waitUntilExists(
+            deniedText,
+            message: "Denying notification permission should display the denied guidance text"
+        )
+        XCTAssertTrue(turnOnButton.exists && turnOnButton.isEnabled, "Switch should remain off ('Turn on reminders')")
+        XCTAssertFalse(app.buttons["Turn off reminders"].exists, "Switch must not turn on when permission is denied")
+        XCTAssertFalse(
+            staticTextContaining("Reminders are on.").exists,
+            "Active reminder text must not appear when permission is denied"
+        )
+        waitForPendingNotificationCount(
+            0,
+            message: "Denied permission must leave 0 pending notifications"
+        )
+        XCTAssertEqual(app.state, .runningForeground, "App should remain running in the foreground without crashing")
+
+        let webView = app.webViews.firstMatch
+        if webView.exists && !deniedText.isHittable {
+            scrollUntilHittable(deniedText, in: webView, maxSwipes: 3)
+        }
+        captureScreenshot("11-reminders-denied")
     }
 }

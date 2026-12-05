@@ -15,6 +15,7 @@ import { saveViaClaude } from './cloud';
 import { features } from './features';
 import { ROUTINE_IDS, routineTitle, type Routine } from './content/workouts';
 import { translator } from './i18n/translate';
+import { syncReminders } from './reminders';
 
 export interface Backup {
   app: 'glp1-companion';
@@ -131,5 +132,6 @@ export async function importBackup(json: string): Promise<number> {
       n += rows.length;
     }
   });
+  await syncReminders({ cancelIfOff: true, resetDeniedIfOff: true });
   return n;
 }

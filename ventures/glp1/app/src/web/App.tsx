@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { thirdTab } from '../core/features';
 import { htmlLang, langOrDefault, type Lang } from '../core/i18n';
 import type { Profile } from '../core/types';
@@ -15,6 +15,7 @@ import { Trends } from './screens/Trends';
 import { updateProfile } from './actions';
 import { features } from './features';
 import { I18nProvider, translate, useT } from './i18n';
+import { syncReminders } from './reminders';
 import { useDerived, useNow, useProfile, useRecords } from './useData';
 
 const TABS = ['today', 'trends', 'ask', 'me'] as const;
@@ -26,9 +27,41 @@ type Tab = (typeof TABS)[number];
  */
 export function App({ bootLang }: { bootLang: Lang }) {
   const profile = useProfile();
+  // Onboarding replaces the Profile record when setup is redone; keep phoneReminders across it
+  // and reschedule reminders once setup finishes with the updated medication or schedule.
+  const redoReminders = useRef<boolean | undefined>(undefined);
+  const wasOnboarding = useRef(false);
+
+  if (profile === null) {
+    redoReminders.current = undefined;
+    wasOnboarding.current = true;
+  } else if (profile && profile.onboardedAt === null) {
+    if (profile.phoneReminders !== undefined) redoReminders.current = profile.phoneReminders;
+    wasOnboarding.current = true;
+  }
+
+  const restoredFlag =
+    profile && profile.onboardedAt !== null && profile.phoneReminders === undefined && redoReminders.current !== undefined
+      ? redoReminders.current
+      : undefined;
+
+  useEffect(() => {
+    if (!profile || profile.onboardedAt === null) return;
+    const finishedSetup = wasOnboarding.current;
+    wasOnboarding.current = false;
+    if (restoredFlag !== undefined) {
+      redoReminders.current = undefined;
+      void updateProfile({ phoneReminders: restoredFlag });
+    } else if (finishedSetup) {
+      redoReminders.current = undefined;
+      void syncReminders();
+    }
+  }, [profile?.onboardedAt, restoredFlag]);
+
   if (profile === undefined) return <div className="loading">{translate(bootLang, 'app.loading')}</div>;
   if (profile === null || profile.onboardedAt === null) return <Onboarding existing={profile} />;
-  return <Screens profile={profile} />;
+  const effectiveProfile = restoredFlag !== undefined ? { ...profile, phoneReminders: restoredFlag } : profile;
+  return <Screens profile={effectiveProfile} />;
 }
 
 /** The app for a profile that has finished setup. The interface language comes from that profile. */
@@ -58,7 +91,7 @@ function Main({ profile }: { profile: Profile }) {
         {tab === 'today' && <Today profile={profile} d={d} now={now} onOpenTrends={() => setTab('trends')} onOpenMe={() => setTab('me')} />}
         {tab === 'trends' && <Trends profile={profile} d={d} rec={rec} now={now} />}
         {tab === 'ask' && <Ask profile={profile} />}
-        {tab === 'me' && <Me profile={profile} d={d} onRedoSetup={() => void updateProfile({ onboardedAt: null })} />}
+        {tab === 'me' && <Me profile={profile} d={d} now={now} onRedoSetup={() => void updateProfile({ onboardedAt: null })} />}
       </main>
       {/* On the third tab the dock is the note box for typing a question. Without the note box it has no use there. */}
       {(tab === 'today' || (tab === 'ask' && features.freeTextNote)) && <InputBar profile={profile} d={d} />}
