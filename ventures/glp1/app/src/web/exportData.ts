@@ -15,7 +15,7 @@ import { saveViaClaude } from './cloud';
 import { features } from './features';
 import { ROUTINE_IDS, routineTitle, type Routine } from './content/workouts';
 import { translator } from './i18n/translate';
-import { hasValidReminderSchedule, syncReminders } from './reminders';
+import { sync } from './reminders';
 
 export interface Backup {
   app: 'glp1-companion';
@@ -122,12 +122,6 @@ export async function importBackup(json: string): Promise<number> {
   }
   if (b === null || typeof b !== 'object' || b.app !== 'glp1-companion' || b.version !== 1) throw new BackupError('not_ours');
   if (b.tables === null || typeof b.tables !== 'object') throw new BackupError('bad_format');
-  if (b.profile !== null && b.profile !== undefined) {
-    if (typeof b.profile !== 'object' || Array.isArray(b.profile)) throw new BackupError('bad_format');
-    if (b.profile.regimen !== null && b.profile.regimen !== undefined && !hasValidReminderSchedule(b.profile.regimen)) {
-      throw new BackupError('bad_format');
-    }
-  }
   let n = 0;
   await db.transaction('rw', [db.profile, ...RECORD_TABLES.map((t) => db.table(t))], async () => {
     if (b.profile) await db.profile.put(b.profile);
@@ -138,6 +132,6 @@ export async function importBackup(json: string): Promise<number> {
       n += rows.length;
     }
   });
-  await syncReminders({ resetDeniedIfOff: true });
+  await sync();
   return n;
 }

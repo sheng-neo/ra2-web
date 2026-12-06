@@ -58,7 +58,7 @@ function Main({ profile }: { profile: Profile }) {
         {tab === 'today' && <Today profile={profile} d={d} now={now} onOpenTrends={() => setTab('trends')} onOpenMe={() => setTab('me')} />}
         {tab === 'trends' && <Trends profile={profile} d={d} rec={rec} now={now} />}
         {tab === 'ask' && <Ask profile={profile} />}
-        {tab === 'me' && <Me profile={profile} d={d} now={now} onRedoSetup={() => void updateProfile({ onboardedAt: null })} />}
+        {tab === 'me' && <Me profile={profile} d={d} onRedoSetup={() => void updateProfile({ onboardedAt: null })} />}
       </main>
       {/* On the third tab the dock is the note box for typing a question. Without the note box it has no use there. */}
       {(tab === 'today' || (tab === 'ask' && features.freeTextNote)) && <InputBar profile={profile} d={d} />}

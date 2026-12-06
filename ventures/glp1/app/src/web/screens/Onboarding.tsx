@@ -17,92 +17,33 @@ import { Chips, fromLocalInput, toLocalInput } from '../components/ui';
 import { WipeButton } from '../components/WipeButton';
 import { countingOn, countsAnswered, setupFinished } from '../counting';
 import { I18nProvider, LANGUAGE_NAMES, translator } from '../i18n';
-import { hasValidReminderSchedule, isValidClockTime, isValidReminderSchedule, syncReminders } from '../reminders';
+import { MAX_INTERVAL_HOURS } from '../derive';
+import { sync } from '../reminders';
 import { addsStartingDose, addsStartingWeight, brandIn, chineseRows, englishRows, fieldWeightKg, isChineseRowPicked, isRowPicked, needsBrandPick, needsBrandPickChinese, savedWeightText, setupStart } from '../setupChoice';
 
-export function isValidIntervalDays(intervalDays: string): boolean {
-  const days = Number(intervalDays);
-  return Number.isFinite(days) && days > 0 && Number.isFinite(days * 24);
+export function setupSchedule(kind: Schedule['kind'], weekday: number, time: string, intervalDays: string): Schedule {
+  if (kind === 'weekly') return { kind, weekday, time };
+  if (kind === 'daily') return { kind, time };
+  const hours = Math.max(1, Number(intervalDays) || 7) * 24;
+  return { kind, hours: Math.min(hours, MAX_INTERVAL_HOURS) };
 }
 
-/**
- * Builds the Schedule saved by setup. For `stopped`, hidden invalid fields fall back to valid
- * defaults so setup never saves a schedule that backup import rejects; for all other statuses,
- * invalid values stay invalid so both step validation and save reject them identically.
- */
-export function onboardingSchedule(input: {
-  freqMode: 'weekly' | 'daily' | 'interval';
-  weekday: number;
-  time: string;
-  intervalDays: string;
-  status: CourseStatus;
-}): Schedule {
-  const { freqMode, weekday, time, intervalDays, status } = input;
-  if (freqMode === 'weekly') {
-    const safeWeekday = status === 'stopped' && !(Number.isInteger(weekday) && weekday >= 0 && weekday <= 6) ? 0 : weekday;
-    return { kind: 'weekly', weekday: safeWeekday, time: status === 'stopped' && !isValidClockTime(time) ? '21:00' : time };
-  }
-  if (freqMode === 'daily') {
-    return { kind: 'daily', time: status === 'stopped' && !isValidClockTime(time) ? '21:00' : time };
-  }
-  const days = Number(intervalDays);
-  const validDays = isValidIntervalDays(intervalDays);
-  return {
-    kind: 'interval',
-    hours: validDays ? Math.max(1, days) * 24 : status === 'stopped' ? 7 * 24 : days * 24,
-  };
-}
-
-export function canFinishMedicationStep(input: {
-  drugId: string | null;
-  needsBrand: boolean;
-  status: CourseStatus;
-  amount: string;
-  freqMode: 'weekly' | 'daily' | 'interval';
-  intervalDays: string;
-  schedule: Schedule;
-}): boolean {
-  const { drugId, needsBrand, status, amount, freqMode, intervalDays, schedule } = input;
-  if (!drugId) return true;
-  if (needsBrand) return false;
-  if (status !== 'stopped' && freqMode === 'interval' && !isValidIntervalDays(intervalDays)) return false;
-  if (!isValidReminderSchedule(schedule)) return false;
-  return status === 'not_started' || Number(amount) > 0;
-}
-
-/**
- * Commits setup in a single IndexedDB transaction, preserving `phoneReminders` alongside the new
- * regimen when redoing setup, then reschedules phone reminders from the saved profile.
- */
-export async function saveOnboardingSetup(input: {
-  profile: Profile;
-  existing: Profile | null;
-  drugId: string | null;
-  status: CourseStatus;
-  amount: number;
-  doseUnit: DoseUnit;
-  lastDose: string;
-  startKg: number | null;
-}): Promise<void> {
-  const { profile: p, existing, drugId, status, amount, doseUnit, lastDose, startKg } = input;
-  if (p.regimen && !hasValidReminderSchedule(p.regimen)) {
-    throw new Error('invalid regimen schedule');
-  }
+export async function saveOnboardingSetup(p: Profile, lastDose: string, existing: Profile | null) {
   await db.transaction('rw', db.profile, db.doses, db.weights, async () => {
     const current = await db.profile.get('me');
-    const phoneReminders = current?.phoneReminders ?? existing?.phoneReminders;
-    await db.profile.put(phoneReminders !== undefined ? { ...p, phoneReminders } : p);
-    // 只存真实的上一次用药。"当前剂量用了几周"只在算曲线时用来补虚拟点，不写进记录（不会出现在医生报告里）。
-    // The most recent dose only starts the log. A log that already has a dose of this medication
-    // gets nothing added, so redoing setup does not add the same dose again (setupChoice.ts).
-    if (drugId && lastDose) {
-      const logged = (await db.doses.filter((d) => d.deletedAt === null && d.drugId === drugId).count()) > 0;
-      if (addsStartingDose(status, amount, logged)) await db.doses.add({ ...base('import', fromLocalInput(lastDose)), drugId, amount, unit: doseUnit, site: null });
+    await db.profile.put({ ...p, phoneReminders: current?.phoneReminders });
+    // Only the first dose of a medication starts its log, even when setup is redone.
+    const reg = p.regimen;
+    if (reg && lastDose) {
+      const logged = (await db.doses.filter((d) => d.deletedAt === null && d.drugId === reg.drugId).count()) > 0;
+      const amount = reg.doseAmount ?? 0;
+      if (addsStartingDose(reg.status, amount, logged)) {
+        await db.doses.add({ ...base('import', fromLocalInput(lastDose)), drugId: reg.drugId, amount, unit: reg.doseUnit, site: null });
+      }
     }
-    // The weight is logged as a weigh-in the first time, and again only if it was changed.
-    if (addsStartingWeight(startKg, existing?.startWeightKg)) await db.weights.add({ ...base('import'), kg: startKg });
+    if (addsStartingWeight(p.startWeightKg, existing?.startWeightKg)) await db.weights.add({ ...base('import'), kg: p.startWeightKg });
   });
-  void syncReminders();
+  await sync();
 }
 
 const SETUP_STATUSES = ['escalating', 'maintenance', 'not_started', 'stopped'] as const;
@@ -146,6 +87,7 @@ function Setup({ existing, onStartOver }: { existing: Profile | null; onStartOve
   const setDoseUnit = (next: DoseUnit) => (setDoseUnitValue(next), setOverMax(false));
   const [weekday, setWeekday] = useState(start.weekday ?? new Date().getDay());
   const [time, setTime] = useState(start.time);
+  const hasChosenTime = useRef(saved?.schedule?.kind === 'daily' || saved?.schedule?.kind === 'weekly');
   const [intervalDays, setIntervalDays] = useState(start.intervalDays);
   const [freqMode, setFreqMode] = useState<'weekly' | 'daily' | 'interval'>(start.freqMode);
   // For a medication saved as stopped this field is the day it was stopped, so it starts from the saved day.
@@ -235,13 +177,12 @@ function Setup({ existing, onStartOver }: { existing: Profile | null; onStartOve
     // Another medication: it starts from its own usual rhythm, and a dose typed or saved for
     // the old one is not carried over.
     setDrugId(o.drugId);
+    hasChosenTime.current = false;
     setAmount('');
     setWeeksOnDose('');
     setFreqMode(o.entry.frequency === 'daily' ? 'daily' : 'weekly');
     if (o.entry.frequency === 'daily') setTime('08:00');
   };
-
-  const schedule = (): Schedule => onboardingSchedule({ freqMode, weekday, time, intervalDays, status });
 
   // Height is stored in centimetres whatever the input was.
   const heightUnit = heightUnitFor(lang, unit);
@@ -259,8 +200,6 @@ function Setup({ existing, onStartOver }: { existing: Profile | null; onStartOve
    */
   const finish = async (aiConsent: boolean | null, shareCounts: boolean | null) => {
     if (saving.current) return;
-    const nextSchedule = drugId ? schedule() : null;
-    if (drugId && !isValidReminderSchedule(nextSchedule)) return;
     saving.current = true;
     const startKg = fieldWeightKg(weight, existing?.startWeightKg, unit);
     const goalKg = safety.pregnancy || safety.eatingDisorder ? null : fieldWeightKg(goal, existing?.goalWeightKg, unit);
@@ -281,13 +220,13 @@ function Setup({ existing, onStartOver }: { existing: Profile | null; onStartOve
       proteinMode: existing?.proteinMode ?? 'auto',
       proteinManualG: existing?.proteinManualG ?? null,
       aiConsent,
-      regimen: drugId && nextSchedule
+      regimen: drugId
         ? {
             drugId,
             ...(brand ? { brand } : {}),
             doseAmount: Number(amount) || null,
             doseUnit,
-            schedule: nextSchedule,
+            schedule: setupSchedule(freqMode, weekday, status === 'stopped' && !hasChosenTime.current ? '' : time, intervalDays),
             status,
             weeksOnDoseAtStart: Number(weeksOnDose) || null,
             stoppedAt: status === 'stopped' ? fromLocalInput(lastDose) : null,
@@ -302,16 +241,7 @@ function Setup({ existing, onStartOver }: { existing: Profile | null; onStartOve
     // from the records. A failure there must not stop setup; the answer then stays "not asked".
     if (features.anonymousCounts) await setupFinished(p.onboardedAt ?? Date.now(), shareCounts).catch(() => undefined);
     try {
-      await saveOnboardingSetup({
-        profile: p,
-        existing,
-        drugId,
-        status,
-        amount: Number(amount),
-        doseUnit,
-        lastDose,
-        startKg,
-      });
+      await saveOnboardingSetup(p, lastDose, existing);
     } catch (e) {
       // Nothing was saved: the last button can be tapped again.
       saving.current = false;
@@ -422,7 +352,10 @@ function Setup({ existing, onStartOver }: { existing: Profile | null; onStartOve
               {freqMode !== 'interval' && (
                 <label>
                   {t('onb.freq.time')}
-                  <input type="time" value={time} onChange={(e) => setTime(e.target.value)} />
+                  <input type="time" value={time} onChange={(e) => {
+                    hasChosenTime.current = true;
+                    setTime(e.target.value);
+                  }} />
                 </label>
               )}
             </>
@@ -540,7 +473,7 @@ function Setup({ existing, onStartOver }: { existing: Profile | null; onStartOve
   const stepId = stepIds[step];
   const onMedication = stepId === 'medication';
 
-  const canNext = !onMedication || canFinishMedicationStep({ drugId, needsBrand, status, amount, freqMode, intervalDays, schedule: schedule() });
+  const canNext = !onMedication || !drugId || (!needsBrand && (status === 'not_started' || (Number(amount) > 0 && (status === 'stopped' || freqMode !== 'interval' || Number(intervalDays) > 0))));
   /**
    * "Next". The dose typed on the medication step is saved with the medication and becomes the
    * first row of the log, so it gets the same typing check as a logged dose: a dose in mg above

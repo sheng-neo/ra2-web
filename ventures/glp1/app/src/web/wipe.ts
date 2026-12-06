@@ -6,20 +6,16 @@ import { wipeCloud } from './cloud';
 import { wipeInstall } from './counting';
 import { db } from './db';
 import { features } from './features';
-import { beginWipeReminders, endWipeReminders, finishWipeReminders } from './reminders';
+import { cancelAllReminders } from './reminders';
 
 export async function wipeAllData(): Promise<void> {
-  let deleted = false;
+  if (features.hostServices) await wipeCloud();
+  // This phone's own notes go too, and with them the counts it has sent (counting.ts).
+  if (features.anonymousCounts || features.proInterest) await wipeInstall().catch(() => undefined);
+  await db.delete();
   try {
-    await beginWipeReminders();
-    if (features.hostServices) await wipeCloud();
-    // This phone's own notes go too, and with them the counts it has sent (counting.ts).
-    if (features.anonymousCounts || features.proInterest) await wipeInstall().catch(() => undefined);
-    await db.delete();
-    deleted = true;
-    await finishWipeReminders();
+    await cancelAllReminders();
   } finally {
-    endWipeReminders();
-    if (deleted) location.reload();
+    location.reload();
   }
 }

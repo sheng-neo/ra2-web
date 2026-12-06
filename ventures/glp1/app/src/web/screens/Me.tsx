@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { doseUnitLabel, drugById, regimenLabel } from '../../core/catalog';
 import { languageChoices } from '../../core/features';
 import { scriptFor, type Lang } from '../../core/i18n';
@@ -15,21 +15,14 @@ import { WipeButton } from '../components/WipeButton';
 import { countingOn } from '../counting';
 import { footNote, statusLabel } from '../content/labels';
 import { cloudState } from '../cloud';
-import type { Derived } from '../derive';
+import { isValidReminderSchedule, type Derived } from '../derive';
 import { BackupError, buildBackup, buildCsv, download, importBackup } from '../exportData';
 import { features } from '../features';
 import { LANGUAGE_NAMES, msg, useT } from '../i18n';
-import {
-  disablePhoneReminders,
-  enablePhoneReminders,
-  hasValidReminderSchedule,
-  isPhoneRemindersAvailable,
-  syncReminders,
-  useReminderState,
-} from '../reminders';
+import { canRemind, isPhoneRemindersAvailable, plannedTimes, turnOff, turnOn, useReminderPermission } from '../reminders';
 import { setUi, toast } from '../store';
 
-export function Me({ profile, d, now = Date.now(), onRedoSetup }: { profile: Profile; d: Derived; now?: number; onRedoSetup: () => void }) {
+export function Me({ profile, d, onRedoSetup }: { profile: Profile; d: Derived; onRedoSetup: () => void }) {
   const t = useT();
   const lang = t.lang;
   const reg = profile.regimen;
@@ -37,25 +30,21 @@ export function Me({ profile, d, now = Date.now(), onRedoSetup }: { profile: Pro
   const fileRef = useRef<HTMLInputElement>(null);
   const [manual, setManual] = useState(String(profile.proteinManualG ?? ''));
   const phoneAvailable = isPhoneRemindersAvailable();
-  const rem = useReminderState();
-  const hasSchedule = hasValidReminderSchedule(reg);
-  const phoneOn = hasSchedule && profile.phoneReminders === true && rem.permission === 'granted' && !rem.denied;
-  const phoneNow = Math.max(now, rem.lastSyncMs);
-  const phoneTz = profile.tz || d.tz;
-  const nextPhoneAt = phoneOn ? (rem.confirmedTimes.find((t) => t > phoneNow) ?? null) : null;
+  const permission = useReminderPermission();
+  const [toggle, setToggle] = useState<'idle' | 'busy' | 'denied'>('idle');
+  const eligible = canRemind(reg);
+  const phoneOn = phoneAvailable && eligible && profile.phoneReminders === true && permission === 'granted';
+  const now = Date.now();
+  const nextPhoneAt = phoneOn && d.nextDue !== null ? plannedTimes(reg, d.lastDose?.occurredAt ?? null, now, profile.tz)[0] : undefined;
 
-  useEffect(() => {
-    if (!phoneAvailable || !hasSchedule) return;
-    if (profile.phoneReminders === true && rem.permission === 'unknown') {
-      void syncReminders();
-    } else if (phoneOn && !rem.busy && rem.nextAt !== null && now >= rem.nextAt && now > rem.lastSyncMs) {
-      void syncReminders();
+  const togglePhoneReminders = async () => {
+    setToggle('busy');
+    try {
+      const result = await (phoneOn ? turnOff() : turnOn());
+      setToggle(result === 'denied' ? 'denied' : 'idle');
+    } catch {
+      setToggle('idle');
     }
-  }, [phoneAvailable, hasSchedule, profile.phoneReminders, rem.permission, phoneOn, rem.busy, rem.nextAt, rem.lastSyncMs, now]);
-
-  const togglePhoneReminders = () => {
-    if (phoneOn) void disablePhoneReminders();
-    else void enablePhoneReminders();
   };
 
   const setStatus = async (status: CourseStatus) => {
@@ -94,7 +83,7 @@ export function Me({ profile, d, now = Date.now(), onRedoSetup }: { profile: Pro
               {regimenLabel(reg, profile.region, lang)}
               {reg.doseAmount ? ` · ${reg.doseAmount} ${doseUnitLabel(reg.doseUnit, lang)}` : ''}
             </p>
-            {hasSchedule && <p className="muted">{scheduleText(reg.schedule, lang)}</p>}
+            {isValidReminderSchedule(reg.schedule) && <p className="muted">{scheduleText(reg.schedule, lang)}</p>}
             <Chips
               options={(['escalating', 'maintenance', 'paused', 'stopped'] as CourseStatus[]).map((s) => ({ value: s, label: statusLabel(s, lang) }))}
               value={reg.status}
@@ -159,7 +148,7 @@ export function Me({ profile, d, now = Date.now(), onRedoSetup }: { profile: Pro
       <Card>
         <h3>{t('me.reminder.title')}</h3>
         <p className="muted">{t('me.reminder.body')}</p>
-        <button className="btn primary" disabled={!hasSchedule || d.nextDue === null} onClick={addToCalendar}>
+        <button className="btn primary" disabled={!reg || d.nextDue === null} onClick={addToCalendar}>
           {t('me.reminder.add')}
         </button>
         <p className="fine">{t('me.reminder.note')}</p>
@@ -170,19 +159,19 @@ export function Me({ profile, d, now = Date.now(), onRedoSetup }: { profile: Pro
             <button
               type="button"
               className={phoneOn ? 'btn' : 'btn primary'}
-              disabled={!hasSchedule || rem.busy || (profile.phoneReminders === true && rem.permission === 'unknown')}
+              disabled={!eligible || toggle === 'busy'}
               onClick={togglePhoneReminders}
             >
               {t(phoneOn ? 'me.reminder.phone.off' : 'me.reminder.phone.on')}
             </button>
-            {!hasSchedule ? (
+            {!eligible ? (
               <p className="fine">{t('me.reminder.phone.setupFirst')}</p>
-            ) : rem.denied ? (
+            ) : !phoneOn && (toggle === 'denied' || (profile.phoneReminders && permission === 'denied')) ? (
               <p className="warn">{t('me.reminder.phone.denied')}</p>
             ) : phoneOn ? (
               <p className="fine">
-                {nextPhoneAt !== null
-                  ? t('me.reminder.phone.next', { when: fmtWhen(nextPhoneAt, phoneTz, phoneNow, lang) })
+                {nextPhoneAt !== undefined
+                  ? t('me.reminder.phone.next', { when: fmtWhen(nextPhoneAt, profile.tz, now, lang) })
                   : t('me.reminder.phone.none')}
               </p>
             ) : null}
