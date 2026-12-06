@@ -7,7 +7,7 @@ export function WipeButton() {
   const t = useT();
   const [asked, setAsked] = useState(false);
   return (
-    <button className="btn danger" onClick={() => (asked ? void wipeAllData() : setAsked(true))}>
+    <button className="btn danger" onClick={() => (asked ? void wipeAllData().catch(() => setAsked(false)) : setAsked(true))}>
       {asked ? t('me.wipe.confirm') : t('me.wipe.title')}
     </button>
   );

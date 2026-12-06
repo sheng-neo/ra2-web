@@ -22,12 +22,13 @@ import {
   getReminderState,
   hasValidReminderSchedule,
   isPhoneRemindersAvailable,
+  isValidReminderSchedule,
   startReminders,
   syncReminders,
   type LocalNotificationsAdapter,
 } from './reminders';
 import { Me } from './screens/Me';
-import { canFinishMedicationStep, saveOnboardingSetup } from './screens/Onboarding';
+import { canFinishMedicationStep, isValidIntervalDays, onboardingSchedule, saveOnboardingSetup } from './screens/Onboarding';
 import { setUi, useUi } from './store';
 import { wipeAllData } from './wipe';
 
@@ -100,6 +101,32 @@ interface FakePlugin extends LocalNotificationsAdapter {
   leavePendingOnCancelAll: boolean;
   /** When true, `getPending()` stringifies `schedule.at` to ISO 8601 like iOS LocalNotificationsHandler. */
   iosIsoDates: boolean;
+  /** When true, `getPending()` returns matching ids/titles/bodies without any schedule fire time. */
+  omitPendingTimes: boolean;
+}
+
+function createFakeStorage(): Storage {
+  const data = new Map<string, string>();
+  return {
+    get length() {
+      return data.size;
+    },
+    clear() {
+      data.clear();
+    },
+    getItem(key: string) {
+      return data.has(key) ? data.get(key)! : null;
+    },
+    key(index: number) {
+      return [...data.keys()][index] ?? null;
+    },
+    removeItem(key: string) {
+      data.delete(key);
+    },
+    setItem(key: string, value: string) {
+      data.set(key, String(value));
+    },
+  };
 }
 
 function createFakePlugin(opts?: {
@@ -120,6 +147,7 @@ function createFakePlugin(opts?: {
     partialScheduleLimit: null,
     leavePendingOnCancelAll: false,
     iosIsoDates: opts?.iosIsoDates ?? false,
+    omitPendingTimes: false,
     async checkPermissions() {
       fake.calls.push('checkPermissions');
       fake.events.push('checkPermissions:start');
@@ -153,14 +181,18 @@ function createFakePlugin(opts?: {
         id: n.id,
         title: n.title,
         body: n.body,
-        schedule: n.schedule?.at
-          ? {
-              ...n.schedule,
-              at: fake.iosIsoDates
-                ? (n.schedule.at.toISOString().replace(/\.\d{3}Z$/, 'Z') as unknown as Date)
-                : n.schedule.at,
-            }
-          : n.schedule,
+        ...(fake.omitPendingTimes
+          ? {}
+          : {
+              schedule: n.schedule?.at
+                ? {
+                    ...n.schedule,
+                    at: fake.iosIsoDates
+                      ? (n.schedule.at.toISOString().replace(/\.\d{3}Z$/, 'Z') as unknown as Date)
+                      : n.schedule.at,
+                  }
+                : n.schedule,
+            }),
       }));
       fake.events.push(`getPending:end:${notifications.length}`);
       return { notifications };
@@ -188,9 +220,9 @@ function createFakePlugin(opts?: {
   return fake;
 }
 
-function renderMe(profile: Profile, doses: DoseEvent[] = [], nowMs = NOW, deriveProfile: Profile = profile): string {
+function renderMe(profile: Profile, doses: DoseEvent[] = [], nowMs = NOW): string {
   const rec: Records = { doses, foods: [], weights: [], symptoms: [], workouts: [] };
-  const d = derive(deriveProfile, rec, nowMs, deriveProfile.tz);
+  const d = derive(profile, rec, nowMs, profile.tz);
   return renderToStaticMarkup(
     createElement(I18nProvider, {
       lang: langOrDefault(profile),
@@ -200,9 +232,12 @@ function renderMe(profile: Profile, doses: DoseEvent[] = [], nowMs = NOW, derive
 }
 
 let currentNow = NOW;
+let fakeStorage: Storage;
 
 beforeEach(async () => {
   currentNow = NOW;
+  fakeStorage = createFakeStorage();
+  vi.stubGlobal('localStorage', fakeStorage);
   await db.open();
   await Promise.all([
     db.profile.clear(),
@@ -269,7 +304,7 @@ describe('phone reminders (native plugin adapter)', () => {
     expect(saved?.phoneReminders).toBe(true);
     expect(getReminderState().permission).toBe('granted');
     expect(getReminderState().denied).toBe(false);
-    expect(getReminderState().confirmed).toBe(true);
+    expect(getReminderState().confirmedTimes).toEqual(expectedTimes);
     expect(getReminderState().nextAt).toBe(expectedTimes[0]);
   });
 
@@ -319,14 +354,17 @@ describe('phone reminders (native plugin adapter)', () => {
     expect(await enablePhoneReminders()).toBe('on');
     expect(plugin.pending).toHaveLength(12);
 
-    // 1. If cancelAll throws, turn-off must fail without marking phoneReminders false.
+    // 1. If cancelAll throws, turn-off must fail without marking phoneReminders false, leaving durable 'off' marker set.
     plugin.hooks.cancelAll = () => {
       throw new Error('native cancelAll failed');
     };
     expect(await disablePhoneReminders()).toBe('failed');
     expect(plugin.pending).toHaveLength(12);
     expect((await db.profile.get('me'))?.phoneReminders).toBe(true);
-    expect(getReminderState().confirmed).toBe(true);
+    expect(fakeStorage.getItem('glp1:reminder-cleanup')).toBe('off');
+    const stillOnHtml = renderMe((await db.profile.get('me'))!);
+    expect(stillOnHtml).toContain(translate('en', 'me.reminder.phone.off'));
+    expect(stillOnHtml).toContain(translate('en', 'me.reminder.phone.none'));
 
     // 2. If cancelAll resolves silently without actually clearing pending, getPending catches it and turn-off fails.
     plugin.hooks.cancelAll = undefined;
@@ -334,16 +372,18 @@ describe('phone reminders (native plugin adapter)', () => {
     expect(await disablePhoneReminders()).toBe('failed');
     expect(plugin.pending).toHaveLength(12);
     expect((await db.profile.get('me'))?.phoneReminders).toBe(true);
+    expect(fakeStorage.getItem('glp1:reminder-cleanup')).toBe('off');
 
-    // 3. When cancelAll succeeds and getPending confirms 0, turn-off completes and persists false.
+    // 3. When cancelAll succeeds and getPending confirms 0, turn-off completes, persists false, and clears marker.
     plugin.leavePendingOnCancelAll = false;
     plugin.calls.length = 0;
     expect(await disablePhoneReminders()).toBe('off');
     expect(plugin.calls).toEqual(['cancelAll', 'getPending']);
     expect(plugin.pending).toHaveLength(0);
     expect((await db.profile.get('me'))?.phoneReminders).toBe(false);
+    expect(fakeStorage.getItem('glp1:reminder-cleanup')).toBeNull();
     expect(getReminderState().denied).toBe(false);
-    expect(getReminderState().confirmed).toBe(false);
+    expect(getReminderState().confirmedTimes).toEqual([]);
     expect(getReminderState().nextAt).toBeNull();
   });
 
@@ -486,7 +526,7 @@ describe('phone reminders (native plugin adapter)', () => {
     expect(plugin.pending).toHaveLength(0);
     expect((await db.profile.get('me'))?.phoneReminders).toBeUndefined();
     expect(getReminderState().denied).toBe(false);
-    expect(getReminderState().confirmed).toBe(false);
+    expect(getReminderState().confirmedTimes).toEqual([]);
     expect(getReminderState().nextAt).toBeNull();
 
     const failedHtml = renderMe((await db.profile.get('me'))!);
@@ -508,7 +548,7 @@ describe('phone reminders (native plugin adapter)', () => {
     expect(plugin.pending).toHaveLength(0); // partial batch cleaned up
     expect((await db.profile.get('me'))?.phoneReminders).toBeUndefined();
     expect(getReminderState().denied).toBe(false);
-    expect(getReminderState().confirmed).toBe(false);
+    expect(getReminderState().confirmedTimes).toEqual([]);
     expect(getReminderState().nextAt).toBeNull();
 
     // 3. Retry once native scheduling works -> succeeds, saves phoneReminders: true, confirms pending.
@@ -539,21 +579,28 @@ describe('phone reminders (native plugin adapter)', () => {
     const meWithConfirmed = renderMe(onProfile, [fakeUnSyncedDose], NOW);
     expect(meWithConfirmed).toContain(translate('en', 'me.reminder.phone.next', { when: confirmedWhen }));
 
-    // 4. Already-enabled reschedule fails during syncReminders(): old batch cancelled, partial cleared, switch turned off, NO stale Next on Me.
+    // When wall clock passes the first confirmed time before resync, Me advances to the earliest confirmed future time.
+    const afterFirstSlot = at(2026, 12, 6, 21, 5);
+    const secondWhen = fmtWhen(at(2026, 12, 13, 21, 0), NY, afterFirstSlot, 'en');
+    const meAfterFirstSlot = renderMe(onProfile, [], afterFirstSlot);
+    expect(meAfterFirstSlot).toContain(translate('en', 'me.reminder.phone.next', { when: secondWhen }));
+
+    // 4. Already-enabled reschedule fails during syncReminders(): cancels all, leaves DB switch ON as before,
+    // clears confirmedTimes so Me shows me.reminder.phone.none (no stale Next, no denied).
     plugin.hooks.schedule = () => {
       throw new Error('reschedule failure');
     };
     await syncReminders();
     expect(plugin.pending).toHaveLength(0);
-    expect((await db.profile.get('me'))?.phoneReminders).toBe(false);
+    expect((await db.profile.get('me'))?.phoneReminders).toBe(true);
     expect(getReminderState().denied).toBe(false);
-    expect(getReminderState().confirmed).toBe(false);
+    expect(getReminderState().confirmedTimes).toEqual([]);
     expect(getReminderState().nextAt).toBeNull();
 
     const afterRescheduleFailHtml = renderMe((await db.profile.get('me'))!);
-    expect(afterRescheduleFailHtml).toContain(translate('en', 'me.reminder.phone.on'));
-    expect(afterRescheduleFailHtml).not.toContain(translate('en', 'me.reminder.phone.off'));
-    expect(afterRescheduleFailHtml).not.toContain('Reminders are on.');
+    expect(afterRescheduleFailHtml).toContain(translate('en', 'me.reminder.phone.off'));
+    expect(afterRescheduleFailHtml).toContain(translate('en', 'me.reminder.phone.none'));
+    expect(afterRescheduleFailHtml).not.toContain('Reminders are on. Next:');
     expect(afterRescheduleFailHtml).not.toContain(translate('en', 'me.reminder.phone.denied'));
   });
 
@@ -570,7 +617,7 @@ describe('phone reminders (native plugin adapter)', () => {
     expect((await db.profile.get('me'))?.phoneReminders).toBeUndefined();
     expect(getReminderState().denied).toBe(true);
     expect(getReminderState().permission).toBe('denied');
-    expect(getReminderState().confirmed).toBe(false);
+    expect(getReminderState().confirmedTimes).toEqual([]);
 
     const html = renderMe((await db.profile.get('me'))!);
     expect(html).toContain(translate('en', 'me.reminder.phone.denied'));
@@ -928,10 +975,15 @@ describe('phone reminders (native plugin adapter)', () => {
       expect(plugin.pending).toHaveLength(0);
       expect(plugin.scheduledBatches).toHaveLength(0);
 
-      // Me renders safely with disabled switch and setupFirst even for escalating regimen with invalid time.
-      const html = renderMe(badProfile, [], NOW, makeProfile({ regimen: null }));
+      // Real on-treatment profile runs directly through derive() and Me without throwing,
+      // disables the switch, shows setupFirst, and schedules nothing.
+      const derived = derive(badProfile, { doses: [], foods: [], weights: [], symptoms: [], workouts: [] }, NOW, NY);
+      expect(derived.nextDue).toBeNull();
+      expect(derived.weekly.dosesScheduled).toBeNull();
+      const html = renderMe(badProfile);
       expect(html).toContain(translate('en', 'me.reminder.phone.setupFirst'));
       expect(html).toMatch(/<button[^>]*disabled[^>]*>Turn on reminders<\/button>/);
+      expect(html).not.toContain('Reminders are on.');
 
       // Restoring a backup with this invalid schedule is rejected via the shared validity check.
       const badBackup = JSON.stringify({
@@ -1268,5 +1320,448 @@ describe('phone reminders (native plugin adapter)', () => {
       'LocalNotifications.getPending',
     ]);
     expect(stored).toHaveLength(12);
+  });
+
+  it('Rule A: does nothing at all when reading profile or dose records throws (keeps 30 pending and switch on)', async () => {
+    const plugin = createFakePlugin({ permission: 'granted', requestResult: 'granted' });
+    configureRemindersForTest({ plugin, now: () => currentNow });
+
+    await db.profile.put(
+      makeProfile({
+        regimen: {
+          drugId: 'semaglutide-oral-t2d',
+          brand: 'Rybelsus',
+          doseAmount: 3,
+          doseUnit: 'mg',
+          schedule: { kind: 'daily', time: '08:00' },
+          status: 'escalating',
+        },
+      }),
+    );
+    expect(await enablePhoneReminders()).toBe('on');
+    expect(plugin.pending).toHaveLength(30);
+    const initialNextAt = getReminderState().nextAt;
+    expect(initialNextAt).toBe(at(2026, 12, 3, 8, 0));
+
+    // 1. Profile read throws on foreground sync: nothing cancelled, nothing scheduled, switch & UI state unchanged.
+    plugin.calls.length = 0;
+    const profileGetSpy = vi.spyOn(db.profile, 'get').mockRejectedValueOnce(new Error('IndexedDB profile read error'));
+    await expect(syncReminders()).resolves.toBeUndefined();
+    expect(profileGetSpy).toHaveBeenCalledTimes(1);
+    expect(plugin.calls).toEqual([]);
+    expect(plugin.pending).toHaveLength(30);
+    expect((await db.profile.get('me'))?.phoneReminders).toBe(true);
+    expect(getReminderState().nextAt).toBe(initialNextAt);
+    expect(getReminderState().confirmedTimes).toHaveLength(30);
+
+    // 2. Dose records read throws during sync: nothing cancelled, nothing scheduled, switch & UI state unchanged.
+    plugin.calls.length = 0;
+    const dosesSpy = vi.spyOn(db.doses, 'toArray').mockRejectedValueOnce(new Error('IndexedDB doses read error'));
+    await expect(syncReminders()).resolves.toBeUndefined();
+    expect(dosesSpy).toHaveBeenCalledTimes(1);
+    expect(plugin.calls).toEqual(['checkPermissions']);
+    expect(plugin.pending).toHaveLength(30);
+    expect((await db.profile.get('me'))?.phoneReminders).toBe(true);
+    expect(getReminderState().nextAt).toBe(initialNextAt);
+
+    // 3. Next trigger succeeds cleanly once DB reads work again.
+    plugin.calls.length = 0;
+    await syncReminders();
+    expect(plugin.calls).toEqual(['checkPermissions', 'cancelAll', 'getPending', 'schedule:30', 'getPending']);
+    expect(plugin.pending).toHaveLength(30);
+  });
+
+  it('Rule B: profile read throwing right after turning off reports failure, keeps durable off marker, and finishes off on next sync without rescheduling', async () => {
+    const plugin = createFakePlugin({ permission: 'granted', requestResult: 'granted' });
+    configureRemindersForTest({ plugin, now: () => currentNow });
+
+    await db.profile.put(
+      makeProfile({
+        regimen: {
+          drugId: 'semaglutide-oral-t2d',
+          brand: 'Rybelsus',
+          doseAmount: 3,
+          doseUnit: 'mg',
+          schedule: { kind: 'daily', time: '08:00' },
+          status: 'escalating',
+        },
+      }),
+    );
+    expect(await enablePhoneReminders()).toBe('on');
+    expect(plugin.pending).toHaveLength(30);
+
+    // Turning off cancels pending to 0, then db.profile.get throws before switch can be written false.
+    vi.spyOn(db.profile, 'get').mockRejectedValueOnce(new Error('transient profile read failure'));
+    expect(await disablePhoneReminders()).toBe('failed');
+    expect(plugin.pending).toHaveLength(0);
+    expect(fakeStorage.getItem('glp1:reminder-cleanup')).toBe('off');
+    expect((await db.profile.get('me'))?.phoneReminders).toBe(true);
+    expect(getReminderState().nextAt).toBeNull();
+
+    // Screen still shows switch on (true in DB) with no fake Next time (shows me.reminder.phone.none).
+    const afterFailHtml = renderMe((await db.profile.get('me'))!);
+    expect(afterFailHtml).toContain(translate('en', 'me.reminder.phone.off'));
+    expect(afterFailHtml).toContain(translate('en', 'me.reminder.phone.none'));
+    expect(afterFailHtml).not.toContain('Reminders are on. Next:');
+
+    // Simulate cold restart / next foreground sync: durable 'off' marker runs ONLY cancel + pending check + save off + clear marker,
+    // NEVER rescheduling 30 notifications even though DB still had phoneReminders: true.
+    const pluginAfterRestart = createFakePlugin({ permission: 'granted' });
+    configureRemindersForTest({ plugin: pluginAfterRestart, now: () => currentNow });
+    startReminders();
+    await flushReminders();
+
+    expect(pluginAfterRestart.calls).toEqual(['cancelAll', 'getPending']);
+    expect(pluginAfterRestart.scheduledBatches).toHaveLength(0);
+    expect(pluginAfterRestart.pending).toHaveLength(0);
+    expect((await db.profile.get('me'))?.phoneReminders).toBe(false);
+    expect(fakeStorage.getItem('glp1:reminder-cleanup')).toBeNull();
+  });
+
+  it('Rule C: keeps remaining 29 notifications and switch on when the first notification fires between submit and check', async () => {
+    const slot1 = at(2026, 12, 6, 21, 0);
+    const slot2 = at(2026, 12, 7, 21, 0);
+    currentNow = slot1 - 1_000; // 20:59:59
+
+    const plugin = createFakePlugin({ permission: 'granted', requestResult: 'granted' });
+    let pendingChecks = 0;
+    plugin.hooks.getPending = () => {
+      pendingChecks += 1;
+      // 1st getPending is empty check after cancelAll; 2nd is confirmPendingBatch right after schedule().
+      if (pendingChecks === 2) {
+        // Clock crosses 21:00:00 between schedule() and getPending(), and notification #1 fires and disappears.
+        currentNow = slot1 + 1_000; // 21:00:01
+        plugin.pending = plugin.pending.filter((n) => n.id !== 1);
+      }
+    };
+    configureRemindersForTest({ plugin, now: () => currentNow });
+
+    await db.profile.put(
+      makeProfile({
+        regimen: {
+          drugId: 'semaglutide-oral-t2d',
+          brand: 'Rybelsus',
+          doseAmount: 3,
+          doseUnit: 'mg',
+          schedule: { kind: 'daily', time: '21:00' },
+          status: 'escalating',
+        },
+      }),
+    );
+
+    expect(await enablePhoneReminders()).toBe('on');
+    expect(plugin.pending).toHaveLength(29);
+    expect(plugin.pending[0].id).toBe(2);
+    expect(plugin.pending[0].schedule?.at?.getTime()).toBe(slot2);
+    expect((await db.profile.get('me'))?.phoneReminders).toBe(true);
+    expect(getReminderState().nextAt).toBe(slot2);
+    expect(getReminderState().confirmedTimes).toHaveLength(29);
+
+    const html = renderMe((await db.profile.get('me'))!, [], currentNow);
+    const expectedWhen = fmtWhen(slot2, NY, currentNow, 'en');
+    expect(html).toContain(translate('en', 'me.reminder.phone.off'));
+    expect(html).toContain(translate('en', 'me.reminder.phone.next', { when: expectedWhen }));
+  });
+
+  it('Rule C: refuses to confirm pending entries that omit fire times on both first turn-on and reschedule', async () => {
+    const plugin = createFakePlugin({ permission: 'prompt', requestResult: 'granted' });
+    plugin.omitPendingTimes = true;
+    configureRemindersForTest({ plugin, now: () => currentNow });
+
+    await db.profile.put(makeProfile());
+
+    // 1. First turn-on with timeless pending entries -> NOT confirmed, cancels all, switch stays off, no Next.
+    expect(await enablePhoneReminders()).toBe('failed');
+    expect(plugin.pending).toHaveLength(0);
+    expect((await db.profile.get('me'))?.phoneReminders).toBeUndefined();
+    expect(getReminderState().nextAt).toBeNull();
+    expect(getReminderState().confirmedTimes).toEqual([]);
+    const offHtml = renderMe((await db.profile.get('me'))!);
+    expect(offHtml).toContain(translate('en', 'me.reminder.phone.on'));
+    expect(offHtml).not.toContain('Reminders are on.');
+
+    // 2. Turn on with valid times, then reschedule when plugin drops times -> NOT confirmed, cancels all,
+    // leaves DB switch ON as before, Me shows me.reminder.phone.none (no unconfirmed Next).
+    plugin.omitPendingTimes = false;
+    expect(await enablePhoneReminders()).toBe('on');
+    expect(plugin.pending).toHaveLength(12);
+
+    plugin.omitPendingTimes = true;
+    await syncReminders();
+    expect(plugin.pending).toHaveLength(0);
+    expect((await db.profile.get('me'))?.phoneReminders).toBe(true);
+    expect(getReminderState().nextAt).toBeNull();
+    expect(getReminderState().confirmedTimes).toEqual([]);
+    const noneHtml = renderMe((await db.profile.get('me'))!);
+    expect(noneHtml).toContain(translate('en', 'me.reminder.phone.off'));
+    expect(noneHtml).toContain(translate('en', 'me.reminder.phone.none'));
+    expect(noneHtml).not.toContain('Reminders are on. Next:');
+  });
+
+  it('Rule C: when cleanup throws after a failed reschedule, leaves switch on (never false with pending left), shows none, and does not loop', async () => {
+    const plugin = createFakePlugin({ permission: 'granted', requestResult: 'granted' });
+    configureRemindersForTest({ plugin, now: () => currentNow });
+
+    await db.profile.put(
+      makeProfile({
+        regimen: {
+          drugId: 'semaglutide-oral-t2d',
+          brand: 'Rybelsus',
+          doseAmount: 3,
+          doseUnit: 'mg',
+          schedule: { kind: 'daily', time: '08:00' },
+          status: 'escalating',
+        },
+      }),
+    );
+    expect(await enablePhoneReminders()).toBe('on');
+    expect(plugin.pending).toHaveLength(30);
+
+    // Reschedule fails in cancelAll AND cleanup cancelAll in catch also throws, leaving all 30 pending in OS.
+    plugin.calls.length = 0;
+    plugin.hooks.cancelAll = () => {
+      throw new Error('OS notification center unavailable');
+    };
+    await syncReminders();
+
+    // Tried schedule cancel + cleanup cancel once, did not loop.
+    expect(plugin.calls).toEqual(['checkPermissions', 'cancelAll', 'cancelAll']);
+    // 30 notifications are still in OS AND DB switch remains true (never flipped to false while pending remain).
+    expect(plugin.pending).toHaveLength(30);
+    expect((await db.profile.get('me'))?.phoneReminders).toBe(true);
+    expect(getReminderState().nextAt).toBeNull();
+    expect(getReminderState().confirmedTimes).toEqual([]);
+
+    // Me keeps showing switch ON and me.reminder.phone.none (no stale Next).
+    const html = renderMe((await db.profile.get('me'))!);
+    expect(html).toContain(translate('en', 'me.reminder.phone.off'));
+    expect(html).toContain(translate('en', 'me.reminder.phone.none'));
+    expect(html).not.toContain('Reminders are on. Next:');
+
+    // Next sync recovers cleanly once plugin works again.
+    plugin.hooks.cancelAll = undefined;
+    await syncReminders();
+    expect(plugin.pending).toHaveLength(30);
+    expect(getReminderState().nextAt).toBe(at(2026, 12, 3, 8, 0));
+  });
+
+  it('Rule E: when database is deleted and the next pending query throws, wipe still reloads and next start finishes cancelling via wipe marker', async () => {
+    const reload = vi.fn();
+    vi.stubGlobal('location', { reload });
+
+    const plugin = createFakePlugin({ permission: 'granted', requestResult: 'granted' });
+    configureRemindersForTest({ plugin, now: () => currentNow });
+
+    await db.profile.put(makeProfile());
+    expect(await enablePhoneReminders()).toBe('on');
+    expect(plugin.pending).toHaveLength(12);
+
+    // 1st getPending (inside beginWipeReminders after cancelAll) succeeds; 2nd getPending (after db.delete) throws.
+    let pendingReads = 0;
+    plugin.hooks.getPending = () => {
+      pendingReads += 1;
+      if (pendingReads === 2) {
+        throw new Error('post-delete getPending failed');
+      }
+    };
+
+    await expect(wipeAllData()).rejects.toThrow('post-delete getPending failed');
+    // Database WAS deleted, so page ALWAYS reloads via finally, and the durable wipe marker remains set.
+    expect(reload).toHaveBeenCalledTimes(1);
+    expect(fakeStorage.getItem('glp1:reminder-cleanup')).toBe('wipe');
+
+    // Simulate next app start after reload with leftover OS notifications: wipe marker finishes cancelling and clears marker.
+    await db.open();
+    expect(await db.profile.get('me')).toBeUndefined();
+    const leftover: LocalNotificationSchema[] = [
+      { id: 1, title: 'Old', body: 'Old', schedule: { at: new Date(NOW + 60_000) } },
+    ];
+    const pluginAfterReload = createFakePlugin({ permission: 'granted', initialPending: leftover });
+    configureRemindersForTest({ plugin: pluginAfterReload, now: () => currentNow });
+
+    startReminders();
+    await flushReminders();
+
+    expect(pluginAfterReload.calls).toEqual(['cancelAll', 'getPending']);
+    expect(pluginAfterReload.pending).toHaveLength(0);
+    expect(fakeStorage.getItem('glp1:reminder-cleanup')).toBeNull();
+  });
+
+  it('Rule F: setup never saves a regimen rejected by backup import (including stopped with cleared time) and enforces finite positive intervals at step check and save', async () => {
+    const plugin = createFakePlugin({ permission: 'granted', requestResult: 'granted' });
+    configureRemindersForTest({ plugin, now: () => currentNow });
+
+    // 1. Clearing daily time (or weekly time or invalid interval) and switching to 'stopped' produces a valid schedule
+    // that saves, exports, and imports back cleanly without BackupError('bad_format').
+    for (const stoppedInput of [
+      { freqMode: 'daily' as const, weekday: 0, time: '', intervalDays: '7', status: 'stopped' as const },
+      { freqMode: 'weekly' as const, weekday: 2, time: '', intervalDays: '7', status: 'stopped' as const },
+      { freqMode: 'interval' as const, weekday: 0, time: '21:00', intervalDays: '1e309', status: 'stopped' as const },
+    ]) {
+      const sched = onboardingSchedule(stoppedInput);
+      expect(isValidReminderSchedule(sched)).toBe(true);
+      expect(
+        canFinishMedicationStep({
+          drugId: 'semaglutide-oral-t2d',
+          needsBrand: false,
+          status: 'stopped',
+          amount: '3',
+          freqMode: stoppedInput.freqMode,
+          intervalDays: stoppedInput.intervalDays,
+          schedule: sched,
+        }),
+      ).toBe(true);
+
+      const stoppedProfile = makeProfile({
+        regimen: {
+          drugId: 'semaglutide-oral-t2d',
+          brand: 'Rybelsus',
+          doseAmount: 3,
+          doseUnit: 'mg',
+          schedule: sched,
+          status: 'stopped',
+          stoppedAt: NOW - 86_400_000,
+        },
+      });
+      await saveOnboardingSetup({
+        profile: stoppedProfile,
+        existing: null,
+        drugId: 'semaglutide-oral-t2d',
+        status: 'stopped',
+        amount: 3,
+        doseUnit: 'mg',
+        lastDose: '',
+        startKg: stoppedProfile.startWeightKg,
+      });
+
+      const exported = JSON.stringify(await buildBackup());
+      await db.profile.clear();
+      await expect(importBackup(exported)).resolves.toBeGreaterThanOrEqual(0);
+    }
+
+    // Even if a caller directly supplies an invalid schedule for 'stopped', step check and save both reject it.
+    expect(
+      canFinishMedicationStep({
+        drugId: 'semaglutide-oral-t2d',
+        needsBrand: false,
+        status: 'stopped',
+        amount: '3',
+        freqMode: 'daily',
+        intervalDays: '7',
+        schedule: { kind: 'daily', time: '' },
+      }),
+    ).toBe(false);
+    await expect(
+      saveOnboardingSetup({
+        profile: makeProfile({
+          regimen: {
+            drugId: 'semaglutide-oral-t2d',
+            brand: 'Rybelsus',
+            doseAmount: 3,
+            doseUnit: 'mg',
+            schedule: { kind: 'daily', time: '' },
+            status: 'stopped',
+          },
+        }),
+        existing: null,
+        drugId: 'semaglutide-oral-t2d',
+        status: 'stopped',
+        amount: 3,
+        doseUnit: 'mg',
+        lastDose: '',
+        startKg: 90,
+      }),
+    ).rejects.toThrow();
+
+    // 2. Non-finite / non-positive interval inputs (including 1e309 and 1e308 where days*24 overflows to Infinity)
+    // are rejected consistently at BOTH the medication step check AND schedule/save validation.
+    for (const badInterval of ['1e309', '1e308', 'Infinity', '-Infinity', 'NaN', '0', '-3', '', 'abc']) {
+      expect(isValidIntervalDays(badInterval)).toBe(false);
+      const sched = onboardingSchedule({
+        freqMode: 'interval',
+        weekday: 0,
+        time: '21:00',
+        intervalDays: badInterval,
+        status: 'escalating',
+      });
+      expect(isValidReminderSchedule(sched)).toBe(false);
+      expect(
+        canFinishMedicationStep({
+          drugId: 'tirzepatide',
+          needsBrand: false,
+          status: 'escalating',
+          amount: '2.5',
+          freqMode: 'interval',
+          intervalDays: badInterval,
+          schedule: sched,
+        }),
+      ).toBe(false);
+    }
+
+    // Valid finite positive interval passes step check, schedule validation, save, export, and re-import.
+    expect(isValidIntervalDays('3')).toBe(true);
+    const okInterval = onboardingSchedule({
+      freqMode: 'interval',
+      weekday: 0,
+      time: '21:00',
+      intervalDays: '3',
+      status: 'escalating',
+    });
+    expect(isValidReminderSchedule(okInterval)).toBe(true);
+    expect(
+      canFinishMedicationStep({
+        drugId: 'tirzepatide',
+        needsBrand: false,
+        status: 'escalating',
+        amount: '2.5',
+        freqMode: 'interval',
+        intervalDays: '3',
+        schedule: okInterval,
+      }),
+    ).toBe(true);
+  });
+
+  it('Rule G: existing on-treatment profile with empty daily time does not throw through derive() or Me, disables switch, shows setupFirst, and schedules nothing', async () => {
+    const plugin = createFakePlugin({ permission: 'granted', requestResult: 'granted' });
+    configureRemindersForTest({ plugin, now: () => currentNow });
+
+    const brokenOnTreatment = makeProfile({
+      phoneReminders: true,
+      regimen: {
+        drugId: 'semaglutide-oral-t2d',
+        brand: 'Rybelsus',
+        doseAmount: 3,
+        doseUnit: 'mg',
+        schedule: { kind: 'daily', time: '' },
+        status: 'escalating',
+      },
+    });
+    await db.profile.put(brokenOnTreatment);
+
+    // derive() treats the invalid schedule as no next dose instead of throwing 'bad time'.
+    const rec: Records = { doses: [], foods: [], weights: [], symptoms: [], workouts: [] };
+    let d: ReturnType<typeof derive> | undefined;
+    expect(() => {
+      d = derive(brokenOnTreatment, rec, NOW, NY);
+    }).not.toThrow();
+    expect(d?.nextDue).toBeNull();
+    expect(d?.dueStatus).toBeNull();
+    expect(d?.weekly.dosesScheduled).toBeNull();
+
+    // Syncing and enabling do not throw and schedule nothing.
+    await expect(syncReminders()).resolves.toBeUndefined();
+    await expect(enablePhoneReminders()).resolves.toBe('unavailable');
+    expect(plugin.pending).toHaveLength(0);
+    expect(plugin.scheduledBatches).toHaveLength(0);
+
+    // Rendering the real Me data path (using derive(brokenOnTreatment, ...)) does not throw,
+    // disables the switch, and displays setupFirst.
+    let html = '';
+    expect(() => {
+      html = renderMe(brokenOnTreatment);
+    }).not.toThrow();
+    expect(html).toContain(translate('en', 'me.reminder.phone.setupFirst'));
+    expect(html).toMatch(/<button[^>]*disabled[^>]*>Turn on reminders<\/button>/);
+    expect(html).not.toContain('Reminders are on.');
   });
 });

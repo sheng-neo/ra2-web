@@ -17,8 +17,41 @@ import { Chips, fromLocalInput, toLocalInput } from '../components/ui';
 import { WipeButton } from '../components/WipeButton';
 import { countingOn, countsAnswered, setupFinished } from '../counting';
 import { I18nProvider, LANGUAGE_NAMES, translator } from '../i18n';
-import { isValidReminderSchedule, syncReminders } from '../reminders';
+import { hasValidReminderSchedule, isValidClockTime, isValidReminderSchedule, syncReminders } from '../reminders';
 import { addsStartingDose, addsStartingWeight, brandIn, chineseRows, englishRows, fieldWeightKg, isChineseRowPicked, isRowPicked, needsBrandPick, needsBrandPickChinese, savedWeightText, setupStart } from '../setupChoice';
+
+export function isValidIntervalDays(intervalDays: string): boolean {
+  const days = Number(intervalDays);
+  return Number.isFinite(days) && days > 0 && Number.isFinite(days * 24);
+}
+
+/**
+ * Builds the Schedule saved by setup. For `stopped`, hidden invalid fields fall back to valid
+ * defaults so setup never saves a schedule that backup import rejects; for all other statuses,
+ * invalid values stay invalid so both step validation and save reject them identically.
+ */
+export function onboardingSchedule(input: {
+  freqMode: 'weekly' | 'daily' | 'interval';
+  weekday: number;
+  time: string;
+  intervalDays: string;
+  status: CourseStatus;
+}): Schedule {
+  const { freqMode, weekday, time, intervalDays, status } = input;
+  if (freqMode === 'weekly') {
+    const safeWeekday = status === 'stopped' && !(Number.isInteger(weekday) && weekday >= 0 && weekday <= 6) ? 0 : weekday;
+    return { kind: 'weekly', weekday: safeWeekday, time: status === 'stopped' && !isValidClockTime(time) ? '21:00' : time };
+  }
+  if (freqMode === 'daily') {
+    return { kind: 'daily', time: status === 'stopped' && !isValidClockTime(time) ? '21:00' : time };
+  }
+  const days = Number(intervalDays);
+  const validDays = isValidIntervalDays(intervalDays);
+  return {
+    kind: 'interval',
+    hours: validDays ? Math.max(1, days) * 24 : status === 'stopped' ? 7 * 24 : days * 24,
+  };
+}
 
 export function canFinishMedicationStep(input: {
   drugId: string | null;
@@ -32,9 +65,8 @@ export function canFinishMedicationStep(input: {
   const { drugId, needsBrand, status, amount, freqMode, intervalDays, schedule } = input;
   if (!drugId) return true;
   if (needsBrand) return false;
-  if (status !== 'stopped') {
-    if (freqMode === 'interval' ? !(Number(intervalDays) > 0) : !isValidReminderSchedule(schedule)) return false;
-  }
+  if (status !== 'stopped' && freqMode === 'interval' && !isValidIntervalDays(intervalDays)) return false;
+  if (!isValidReminderSchedule(schedule)) return false;
   return status === 'not_started' || Number(amount) > 0;
 }
 
@@ -53,6 +85,9 @@ export async function saveOnboardingSetup(input: {
   startKg: number | null;
 }): Promise<void> {
   const { profile: p, existing, drugId, status, amount, doseUnit, lastDose, startKg } = input;
+  if (p.regimen && !hasValidReminderSchedule(p.regimen)) {
+    throw new Error('invalid regimen schedule');
+  }
   await db.transaction('rw', db.profile, db.doses, db.weights, async () => {
     const current = await db.profile.get('me');
     const phoneReminders = current?.phoneReminders ?? existing?.phoneReminders;
@@ -206,8 +241,7 @@ function Setup({ existing, onStartOver }: { existing: Profile | null; onStartOve
     if (o.entry.frequency === 'daily') setTime('08:00');
   };
 
-  const schedule = (): Schedule =>
-    freqMode === 'weekly' ? { kind: 'weekly', weekday, time } : freqMode === 'daily' ? { kind: 'daily', time } : { kind: 'interval', hours: Math.max(1, Number(intervalDays) || 7) * 24 };
+  const schedule = (): Schedule => onboardingSchedule({ freqMode, weekday, time, intervalDays, status });
 
   // Height is stored in centimetres whatever the input was.
   const heightUnit = heightUnitFor(lang, unit);
@@ -226,7 +260,7 @@ function Setup({ existing, onStartOver }: { existing: Profile | null; onStartOve
   const finish = async (aiConsent: boolean | null, shareCounts: boolean | null) => {
     if (saving.current) return;
     const nextSchedule = drugId ? schedule() : null;
-    if (drugId && status !== 'stopped' && !isValidReminderSchedule(nextSchedule)) return;
+    if (drugId && !isValidReminderSchedule(nextSchedule)) return;
     saving.current = true;
     const startKg = fieldWeightKg(weight, existing?.startWeightKg, unit);
     const goalKg = safety.pregnancy || safety.eatingDisorder ? null : fieldWeightKg(goal, existing?.goalWeightKg, unit);

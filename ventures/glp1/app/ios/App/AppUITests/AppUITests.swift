@@ -1182,7 +1182,7 @@ final class AppUITests: XCTestCase {
             expectedDailyFireTimesMs(nowDate: redoBefore, tz: tz, hour: 8, minute: 0, count: 30),
             expectedDailyFireTimesMs(nowDate: redoAfter, tz: tz, hour: 8, minute: 0, count: 30),
         ]
-        let matchedDaily = assertPendingBatchMatches(
+        _ = assertPendingBatchMatches(
             dailyPending,
             candidateExpectedBatches: dailyCandidates,
             expectedTitle: "Time to log your pill",
@@ -1190,6 +1190,7 @@ final class AppUITests: XCTestCase {
         )
 
         // Terminate and relaunch WITHOUT reset to confirm switch + new regimen persisted in one write.
+        let relaunchBefore = Date()
         app.terminate()
         app.launchArguments = ["--uitest-probe-notifications", "-AutomaticMinimizationEnabled", "NO"]
         app.launch()
@@ -1199,20 +1200,34 @@ final class AppUITests: XCTestCase {
 
         openMePhoneRemindersSection()
         waitUntilExists(app.buttons["Turn off reminders"], message: "Reminders switch must remain ON after redo setup and relaunch")
-        let expectedDailyFirstWhen = formatExpectedWhen(fireAtMs: matchedDaily[0], nowDate: Date(), tz: tz)
         waitUntilExists(
-            app.staticTexts["Reminders are on. Next: \(expectedDailyFirstWhen)"],
-            message: "Me after relaunch must show 'Reminders are on. Next: \(expectedDailyFirstWhen)' for daily Rybelsus"
+            staticTextContaining("Reminders are on. Next: "),
+            message: "Me after relaunch should show 'Reminders are on. Next: ...' for daily Rybelsus"
         )
         let pendingAfterRelaunch = waitForPendingNotificationCount(
             30,
             message: "30 daily pill notifications must remain scheduled after relaunch"
         )
-        _ = assertPendingBatchMatches(
+        let relaunchNow = Date()
+        let matchedAfterRelaunch = assertPendingBatchMatches(
             pendingAfterRelaunch,
-            candidateExpectedBatches: [matchedDaily, expectedDailyFireTimesMs(nowDate: Date(), tz: tz, hour: 8, minute: 0, count: 30)],
+            candidateExpectedBatches: [
+                expectedDailyFireTimesMs(nowDate: relaunchBefore, tz: tz, hour: 8, minute: 0, count: 30),
+                expectedDailyFireTimesMs(nowDate: relaunchNow, tz: tz, hour: 8, minute: 0, count: 30),
+            ],
             expectedTitle: "Time to log your pill",
             expectedBody: "Open the app to log it."
+        )
+        let actualRelaunchFirstMs = (pendingAfterRelaunch[0]["fireAtMs"] as? NSNumber)?.int64Value ?? 0
+        let expectedAfterRelaunchWhen = formatExpectedWhen(fireAtMs: actualRelaunchFirstMs, nowDate: relaunchNow, tz: tz)
+        XCTAssertEqual(
+            expectedAfterRelaunchWhen,
+            formatExpectedWhen(fireAtMs: matchedAfterRelaunch[0], nowDate: relaunchNow, tz: tz),
+            "First pending fire time after relaunch must match expected daily slot"
+        )
+        waitUntilExists(
+            app.staticTexts["Reminders are on. Next: \(expectedAfterRelaunchWhen)"],
+            message: "Me after relaunch must show 'Reminders are on. Next: \(expectedAfterRelaunchWhen)' matching pending[0]"
         )
     }
 

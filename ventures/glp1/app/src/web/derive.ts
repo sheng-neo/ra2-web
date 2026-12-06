@@ -5,7 +5,7 @@ import { brandNumbers, drugById, regimenBrand, type DrugEntry } from '../core/ca
 import { chartNeedsBrand, curveAvailable, fastingMinutes } from '../core/features';
 import { escalationInfo, exposureCurve, type CurvePoint, type EscalationInfo, type MgDose } from '../core/pk';
 import { proteinTarget, type ProteinTarget } from '../core/protein';
-import { dueStatus, intervalHours, nextDueMs, suggestSite, type DueStatus, type Site } from '../core/schedule';
+import { dueStatus, intervalHours, nextDueMs, suggestSite, type DueStatus, type Schedule, type Site } from '../core/schedule';
 import { highSymptomDays, type HighDayResult } from '../core/symptoms';
 import { todayAdvice, type Advice } from '../core/today';
 import { hitOf, pausesCoaching, type TriageHit } from '../core/triage';
@@ -83,6 +83,7 @@ export function derive(profile: Profile, rec: Records, nowMs: number, tz: string
   const today = dayKey(nowMs, tz, ds);
   const reg = profile.regimen;
   const drug = reg ? drugById(reg.drugId) : null;
+  const validSchedule = reg && isValidSchedule(reg.schedule) ? reg.schedule : null;
 
   const doses = byTime(live(rec.doses)).filter((d) => !reg || d.drugId === reg.drugId);
   const foods = byTime(live(rec.foods));
@@ -92,11 +93,11 @@ export function derive(profile: Profile, rec: Records, nowMs: number, tz: string
 
   const lastDose = doses.length ? doses[doses.length - 1] : null;
   const active = reg?.status === 'escalating' || reg?.status === 'maintenance';
-  const nextDue = reg && active ? nextDueMs(reg.schedule, lastDose?.occurredAt ?? null, nowMs, tz) : null;
+  const nextDue = validSchedule && active ? nextDueMs(validSchedule, lastDose?.occurredAt ?? null, nowMs, tz) : null;
   const status = nextDue !== null ? dueStatus(nextDue, nowMs) : null;
   const mgDoses: MgDose[] = withVirtualHistory(
     doses.filter((d) => d.unit === 'mg').map((d) => ({ atMs: d.occurredAt, mg: d.amount })),
-    reg ? intervalHours(reg.schedule) : 168,
+    validSchedule ? intervalHours(validSchedule) : 168,
     reg?.weeksOnDoseAtStart ?? null,
     doses[0]?.source === 'import',
   );
@@ -153,7 +154,7 @@ export function derive(profile: Profile, rec: Records, nowMs: number, tz: string
   const canDraw = drug !== null && curveAvailable(drug, { curveNeedsSource }, brand);
   const needsBrand = drug !== null && !canDraw ? chartNeedsBrand(drug, { curveNeedsSource }, brand, profile.region) : null;
   if (pk && canDraw && reg && mgDoses.length) {
-    curve = exposureCurve({ doses: mgDoses, params: pk, intervalH: intervalHours(reg.schedule), nowMs, nextDueMs: active ? nextDue : null });
+    curve = exposureCurve({ doses: mgDoses, params: pk, intervalH: validSchedule ? intervalHours(validSchedule) : 168, nowMs, nextDueMs: active ? nextDue : null });
     const past = curve.filter((p) => !p.projected);
     curveNow = past.length ? Math.round(past[past.length - 1].index) : null;
   }
@@ -173,7 +174,7 @@ export function derive(profile: Profile, rec: Records, nowMs: number, tz: string
     nowMs,
     tz,
     dayStartHour: ds,
-    schedule: reg?.schedule ?? null,
+    schedule: validSchedule,
     active: !!active,
     sinceMs,
     doseTimes: doses.map((d) => d.occurredAt),
@@ -233,4 +234,38 @@ export function withVirtualHistory(doses: MgDose[], intervalH: number, weeksOnDo
   const virtual: MgDose[] = [];
   for (let i = n; i >= 1; i--) virtual.push({ atMs: first.atMs - i * intervalH * 3_600_000, mg: first.mg });
   return [...virtual, ...doses];
+}
+
+/** Matches `parseHHMM` in `src/core/tz.ts`: HH:MM with hour 0..23 and minute 0..59. */
+export function isValidClockTime(value: unknown): value is string {
+  if (typeof value !== 'string') return false;
+  const m = /^(\d{1,2}):(\d{2})$/.exec(value.trim());
+  if (!m) return false;
+  const hour = Number(m[1]);
+  const minute = Number(m[2]);
+  return hour >= 0 && hour <= 23 && minute >= 0 && minute <= 59;
+}
+
+/** Shared schedule validity check used by derive, Onboarding, backup restore, Me, and reminders. */
+export function isValidSchedule(schedule: unknown): schedule is Schedule {
+  if (!schedule || typeof schedule !== 'object') return false;
+  const s = schedule as Partial<Schedule>;
+  if (s.kind === 'weekly') {
+    return (
+      typeof s.weekday === 'number' &&
+      Number.isInteger(s.weekday) &&
+      s.weekday >= 0 &&
+      s.weekday <= 6 &&
+      isValidClockTime(s.time)
+    );
+  }
+  if (s.kind === 'daily') {
+    return isValidClockTime(s.time);
+  }
+  if (s.kind === 'interval') {
+    if (typeof s.hours !== 'number' || !Number.isFinite(s.hours) || s.hours <= 0) return false;
+    if (s.time !== undefined && s.time !== '' && !isValidClockTime(s.time)) return false;
+    return true;
+  }
+  return false;
 }

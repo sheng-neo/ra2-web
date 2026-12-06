@@ -8,9 +8,12 @@
  *
  * Scheduling rules and wording live in `src/core/reminders.ts` and are only called here:
  * - Permission is requested ONLY when the person turns reminders on, never at startup.
- * - Every reschedule cancels all pending notifications for this app and confirms the pending list
- *   is empty first, then schedules up to `reminderHorizon(schedule)` one-shot notifications (never
- *   repeating, <= MAX_REMINDERS) and confirms the scheduled batch is actually pending.
+ * - Every reschedule reads the profile and dose log first (a read error does nothing at all),
+ *   cancels all pending notifications for this app, schedules up to `reminderHorizon(schedule)`
+ *   one-shot notifications (never repeating, <= MAX_REMINDERS), and confirms the future pending
+ *   batch.
+ * - Turning off and wiping record a durable cleanup marker so interrupted cleanups finish on the
+ *   next sync.
  * - Notifications carry only title, body, default sound, and fire time — no image, no buttons,
  *   no badge count.
  */
@@ -28,9 +31,11 @@ import { useSyncExternalStore } from 'react';
 import { drugById } from '../core/catalog';
 import { langOrDefault } from '../core/i18n';
 import { MAX_REMINDERS, reminderHorizon, reminderText, reminderTimes } from '../core/reminders';
-import type { Schedule } from '../core/schedule';
 import type { DoseEvent, Profile, Regimen } from '../core/types';
 import { db, deviceTz } from './db';
+import { isValidClockTime, isValidSchedule } from './derive';
+
+export { isValidClockTime, isValidSchedule as isValidReminderSchedule };
 
 export interface LocalNotificationsAdapter {
   checkPermissions(): Promise<Pick<PermissionStatus, 'display'>>;
@@ -44,10 +49,10 @@ export interface LocalNotificationsAdapter {
 export interface ReminderUiState {
   permission: 'unknown' | 'granted' | 'denied';
   denied: boolean;
-  /** True only after the current batch (or empty batch for an unstarted interval schedule) is confirmed pending. */
-  confirmed: boolean;
-  /** Earliest fire time (epoch ms) of the actually pending confirmed batch, or null when 0 pending. */
+  /** Earliest confirmed future fire time (epoch ms), or null when none is confirmed. */
   nextAt: number | null;
+  /** Sorted fire times (epoch ms) from the last confirmed pending batch. */
+  confirmedTimes: number[];
   lastSyncMs: number;
   busy: boolean;
 }
@@ -57,6 +62,8 @@ export interface SyncRemindersOptions {
   /** Clear a prior denied notice when profile.phoneReminders is not true (e.g. after backup restore). */
   resetDeniedIfOff?: boolean;
 }
+
+type CleanupIntent = 'off' | 'wipe';
 
 interface CapacitorGlobal {
   isNativePlatform?: () => boolean;
@@ -68,12 +75,13 @@ interface CapacitorGlobal {
 const INITIAL_STATE: ReminderUiState = {
   permission: 'unknown',
   denied: false,
-  confirmed: false,
   nextAt: null,
+  confirmedTimes: [],
   lastSyncMs: 0,
   busy: false,
 };
 
+const CLEANUP_MARKER_KEY = 'glp1:reminder-cleanup';
 const MAX_SCHEDULE_ATTEMPTS = 3;
 const PENDING_TIME_TOLERANCE_MS = 2_000;
 
@@ -86,8 +94,8 @@ let nowFn: () => number = () => Date.now();
 let chain: Promise<void> = Promise.resolve();
 let started = false;
 let stopListeners: (() => void) | null = null;
-let syncGen = 0;
 let wiping = false;
+let memoryCleanup: CleanupIntent | null = null;
 
 function setState(patch: Partial<ReminderUiState>): void {
   state = { ...state, ...patch };
@@ -109,45 +117,49 @@ export function useReminderState(): ReminderUiState {
   );
 }
 
-/** Matches `parseHHMM` in `src/core/tz.ts`: HH:MM with hour 0..23 and minute 0..59. */
-export function isValidClockTime(value: unknown): value is string {
-  if (typeof value !== 'string') return false;
-  const m = /^(\d{1,2}):(\d{2})$/.exec(value.trim());
-  if (!m) return false;
-  const hour = Number(m[1]);
-  const minute = Number(m[2]);
-  return hour >= 0 && hour <= 23 && minute >= 0 && minute <= 59;
-}
-
-/** Shared schedule validity check used by Onboarding, backup restore, Me, and scheduling entry points. */
-export function isValidReminderSchedule(schedule: unknown): schedule is Schedule {
-  if (!schedule || typeof schedule !== 'object') return false;
-  const s = schedule as Partial<Schedule>;
-  if (s.kind === 'weekly') {
-    return (
-      typeof s.weekday === 'number' &&
-      Number.isInteger(s.weekday) &&
-      s.weekday >= 0 &&
-      s.weekday <= 6 &&
-      isValidClockTime(s.time)
-    );
-  }
-  if (s.kind === 'daily') {
-    return isValidClockTime(s.time);
-  }
-  if (s.kind === 'interval') {
-    if (typeof s.hours !== 'number' || !Number.isFinite(s.hours) || s.hours <= 0) return false;
-    if (s.time !== undefined && s.time !== '' && !isValidClockTime(s.time)) return false;
-    return true;
-  }
-  return false;
-}
-
 /** True when a regimen has both a medication and a valid dose schedule/time. */
 export function hasValidReminderSchedule(regimen: Regimen | null | undefined): regimen is Regimen {
   if (!regimen || typeof regimen !== 'object') return false;
   if (typeof regimen.drugId !== 'string' || regimen.drugId.trim() === '') return false;
-  return isValidReminderSchedule(regimen.schedule);
+  return isValidSchedule(regimen.schedule);
+}
+
+function getStorage(): Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | null {
+  try {
+    const s = typeof globalThis !== 'undefined' ? (globalThis as { localStorage?: Storage }).localStorage : undefined;
+    return s && typeof s.getItem === 'function' && typeof s.setItem === 'function' && typeof s.removeItem === 'function' ? s : null;
+  } catch {
+    return null;
+  }
+}
+
+function readCleanup(): CleanupIntent | null {
+  const s = getStorage();
+  if (s) {
+    try {
+      const v = s.getItem(CLEANUP_MARKER_KEY);
+      if (v === 'off' || v === 'wipe') return v;
+      if (v === null) return memoryCleanup;
+    } catch {
+      return memoryCleanup;
+    }
+  }
+  return memoryCleanup;
+}
+
+function writeCleanup(intent: CleanupIntent | null): void {
+  const s = getStorage();
+  if (s) {
+    try {
+      if (intent === null) s.removeItem(CLEANUP_MARKER_KEY);
+      else s.setItem(CLEANUP_MARKER_KEY, intent);
+      memoryCleanup = null;
+      return;
+    } catch {
+      /* Fall back to in-memory marker when localStorage cannot be written. */
+    }
+  }
+  memoryCleanup = intent;
 }
 
 function getCapacitor(): CapacitorGlobal | null {
@@ -221,15 +233,6 @@ function pendingAtMs(item: PendingLocalNotificationSchema): number | null {
   return null;
 }
 
-function earliestPendingMs(items: PendingLocalNotificationSchema[]): number | null {
-  let earliest: number | null = null;
-  for (const item of items) {
-    const ms = pendingAtMs(item);
-    if (ms !== null && (earliest === null || ms < earliest)) earliest = ms;
-  }
-  return earliest;
-}
-
 /** Cancels all pending notifications and confirms `getPending()` is empty; throws if any remain. */
 async function cancelAllPending(plugin: LocalNotificationsAdapter): Promise<void> {
   if (typeof plugin.cancelAll === 'function') {
@@ -256,66 +259,102 @@ async function ensureNoPending(plugin: LocalNotificationsAdapter): Promise<void>
 }
 
 /**
- * Verifies with `getPending()` that the exact scheduled batch landed in the OS notification center
- * (catching async native `center.add` errors and partial schedules). Returns the earliest fire time
- * of the confirmed pending batch.
+ * Completes a durable turn-off or wipe cleanup intention: cancels all, confirms the pending list
+ * is empty, finishes the intention (writing `phoneReminders: false` for `'off'`, or nothing for
+ * `'wipe'`), and clears the durable marker.
+ */
+async function finishCleanup(plugin: LocalNotificationsAdapter, intent: CleanupIntent): Promise<void> {
+  await cancelAllPending(plugin);
+  setState({ nextAt: null, confirmedTimes: [] });
+  if (intent === 'off') {
+    const profile = await db.profile.get('me');
+    if (profile && profile.phoneReminders !== false) {
+      await db.profile.update('me', { phoneReminders: false });
+    }
+  }
+  writeCleanup(null);
+  setState({
+    ...(intent === 'wipe' ? { permission: 'unknown' as const } : {}),
+    denied: false,
+    nextAt: null,
+    confirmedTimes: [],
+    lastSyncMs: nowFn(),
+  });
+}
+
+/**
+ * Confirms that every pending notification still in the future at the moment of the check has the
+ * expected id, title, body, and fire time, and that no unexpected or timeless entry is pending.
+ * Notifications whose time passed between submit and check are no longer expected.
  */
 async function confirmPendingBatch(
   plugin: LocalNotificationsAdapter,
   expected: LocalNotificationSchema[],
-): Promise<number | null> {
+  readNow: () => number,
+): Promise<number[]> {
   const pending = await plugin.getPending();
   const items = Array.isArray(pending?.notifications) ? pending.notifications : [];
-  if (items.length !== expected.length) {
-    throw new Error(`pending notification count mismatch: expected ${expected.length}, got ${items.length}`);
-  }
-  if (expected.length === 0) return null;
+  const checkNow = readNow();
 
-  const byId = new Map<number, PendingLocalNotificationSchema>();
-  for (const item of items) {
-    byId.set(Number(item.id), item);
-  }
-  if (byId.size !== expected.length) {
-    throw new Error('duplicate or missing pending notification ids');
-  }
-
-  let earliest: number | null = null;
+  const expectedById = new Map<number, LocalNotificationSchema>();
   for (const exp of expected) {
-    const found = byId.get(exp.id);
-    if (!found) {
+    expectedById.set(exp.id, exp);
+  }
+
+  const seenIds = new Set<number>();
+  const confirmedTimes: number[] = [];
+
+  for (const item of items) {
+    const id = Number(item.id);
+    const exp = expectedById.get(id);
+    if (!exp || seenIds.has(id)) {
+      throw new Error(`unexpected or duplicate pending notification id ${String(item.id)}`);
+    }
+    seenIds.add(id);
+
+    if (item.title !== exp.title) {
+      throw new Error(`pending notification ${id} title mismatch`);
+    }
+    if (item.body !== exp.body) {
+      throw new Error(`pending notification ${id} body mismatch`);
+    }
+
+    const expMs = exp.schedule?.at?.getTime() ?? null;
+    const actualMs = pendingAtMs(item);
+    if (expMs === null || actualMs === null) {
+      throw new Error(`pending notification ${id} missing fire time`);
+    }
+    if (Math.abs(actualMs - expMs) > PENDING_TIME_TOLERANCE_MS) {
+      throw new Error(`pending notification ${id} fire time mismatch`);
+    }
+    if (actualMs > checkNow) {
+      confirmedTimes.push(actualMs);
+    }
+  }
+
+  for (const exp of expected) {
+    const expMs = exp.schedule?.at?.getTime() ?? 0;
+    if (expMs > checkNow && !seenIds.has(exp.id)) {
       throw new Error(`missing scheduled notification id ${exp.id}`);
     }
-    if (typeof found.title === 'string' && found.title !== exp.title) {
-      throw new Error(`pending notification ${exp.id} title mismatch`);
-    }
-    if (typeof found.body === 'string' && found.body !== exp.body) {
-      throw new Error(`pending notification ${exp.id} body mismatch`);
-    }
-    const expMs = exp.schedule?.at?.getTime() ?? null;
-    const actualMs = pendingAtMs(found);
-    if (expMs !== null) {
-      if (actualMs !== null && Math.abs(actualMs - expMs) > PENDING_TIME_TOLERANCE_MS) {
-        throw new Error(`pending notification ${exp.id} fire time mismatch`);
-      }
-      const effectiveMs = actualMs ?? expMs;
-      if (earliest === null || effectiveMs < earliest) earliest = effectiveMs;
-    }
   }
-  return earliest;
+
+  confirmedTimes.sort((a, b) => a - b);
+  return confirmedTimes;
 }
 
 async function scheduleAndConfirm(
   plugin: LocalNotificationsAdapter,
   profile: Profile,
+  doses: DoseEvent[],
   readNow: () => number,
-): Promise<{ nextAt: number | null; syncedAt: number }> {
+): Promise<{ confirmedTimes: number[]; syncedAt: number }> {
   await cancelAllPending(plugin);
   const reg = profile.regimen;
   if (!hasValidReminderSchedule(reg)) {
-    return { nextAt: null, syncedAt: readNow() };
+    return { confirmedTimes: [], syncedAt: readNow() };
   }
 
-  const doses = await db.doses.toArray();
   const lastDoseMs = lastDoseMsFor(doses, reg.drugId);
   const tz = profile.tz || deviceTz();
   const count = reminderHorizon(reg.schedule);
@@ -323,7 +362,7 @@ async function scheduleAndConfirm(
   const lang = langOrDefault(profile);
   const { title, body } = reminderText(route, lang);
 
-  // Read the clock AFTER permission returned, old batch cancelled, and dose records read.
+  // Read the clock AFTER permission returned, dose records read, and old batch cancelled.
   // Re-check right before submitting; if the first fire time is no longer in the future,
   // recompute the entire batch so no past notification is ever submitted.
   let syncedAt = readNow();
@@ -334,7 +373,7 @@ async function scheduleAndConfirm(
     syncedAt = readNow();
     times = reminderTimes(reg.schedule, lastDoseMs, syncedAt, tz, count).slice(0, MAX_REMINDERS);
     if (times.length === 0) {
-      return { nextAt: null, syncedAt };
+      return { confirmedTimes: [], syncedAt };
     }
     notifications = times.map((atMs, idx) => ({
       id: idx + 1,
@@ -354,37 +393,37 @@ async function scheduleAndConfirm(
   }
 
   await plugin.schedule({ notifications });
-  const nextAt = await confirmPendingBatch(plugin, notifications);
-  return { nextAt, syncedAt };
-}
-
-async function readProfileSafe(): Promise<Profile | undefined> {
-  try {
-    return await db.profile.get('me');
-  } catch {
-    return undefined;
-  }
+  const confirmedTimes = await confirmPendingBatch(plugin, notifications, readNow);
+  return { confirmedTimes, syncedAt };
 }
 
 /**
  * Re-checks permission (never prompts) and cancels/reschedules pending notifications to match
- * the saved profile and dose log. Also finishes interrupted cleanups whenever the profile says
- * off or is gone. Safe to call anywhere; no-op in a browser.
+ * the saved profile and dose log. While a durable cleanup marker is set, finishes that cleanup
+ * instead. If reading the profile or doses throws, does nothing at all. Safe to call anywhere;
+ * no-op in a browser.
  */
 export function syncReminders(options: SyncRemindersOptions = {}): Promise<void> {
   if (!getNativePlugin()) return Promise.resolve();
-  const myGen = ++syncGen;
   const readNow = () => options.nowMs ?? nowFn();
   return enqueue(async () => {
     if (wiping) return;
     const plugin = getNativePlugin();
     if (!plugin) return;
-    const profile = await readProfileSafe();
 
-    // No profile (fresh install or after interrupted wipe): finish any pending cleanup.
+    const cleanup = readCleanup();
+    if (cleanup) {
+      await finishCleanup(plugin, cleanup);
+      return;
+    }
+
+    // Never treat a DB read error as "profile is gone": let it abort without touching notifications.
+    const profile = await db.profile.get('me');
+
+    // Profile read succeeded and is absent: clean up any leftover notifications.
     if (!profile) {
       await ensureNoPending(plugin);
-      setState({ permission: 'unknown', denied: false, confirmed: false, nextAt: null, lastSyncMs: readNow() });
+      setState({ permission: 'unknown', denied: false, nextAt: null, confirmedTimes: [], lastSyncMs: readNow() });
       return;
     }
 
@@ -392,23 +431,23 @@ export function syncReminders(options: SyncRemindersOptions = {}): Promise<void>
     if (profile.onboardedAt === null) {
       if (profile.phoneReminders !== true) {
         await ensureNoPending(plugin);
-        setState({ confirmed: false, nextAt: null, lastSyncMs: readNow() });
+        setState({ nextAt: null, confirmedTimes: [], lastSyncMs: readNow() });
       }
       return;
     }
 
-    // Profile says off (or legacy profile without the field): always finish any interrupted cleanup.
+    // Profile read succeeded and switch is off (or legacy profile without the field): ensure 0 pending.
     if (profile.phoneReminders !== true) {
       await ensureNoPending(plugin);
       const keepDenied = !options.resetDeniedIfOff && hasValidReminderSchedule(profile.regimen) && state.denied;
-      setState({ confirmed: false, nextAt: null, denied: keepDenied, lastSyncMs: readNow() });
+      setState({ nextAt: null, confirmedTimes: [], denied: keepDenied, lastSyncMs: readNow() });
       return;
     }
 
     // Medication missing or dose schedule/time invalid: never throw, ensure 0 pending.
     if (!hasValidReminderSchedule(profile.regimen)) {
       await ensureNoPending(plugin);
-      setState({ denied: false, confirmed: false, nextAt: null, lastSyncMs: readNow() });
+      setState({ denied: false, nextAt: null, confirmedTimes: [], lastSyncMs: readNow() });
       return;
     }
 
@@ -416,21 +455,26 @@ export function syncReminders(options: SyncRemindersOptions = {}): Promise<void>
     const perm = await plugin.checkPermissions();
     if (perm.display !== 'granted') {
       await ensureNoPending(plugin);
-      setState({ permission: 'denied', denied: true, confirmed: false, nextAt: null, lastSyncMs: readNow() });
+      setState({ permission: 'denied', denied: true, nextAt: null, confirmedTimes: [], lastSyncMs: readNow() });
       return;
     }
 
+    // Read dose records BEFORE cancelling so a DB read error leaves existing reminders untouched.
+    const doses = await db.doses.toArray();
+
     try {
-      const { nextAt, syncedAt } = await scheduleAndConfirm(plugin, profile, readNow);
-      setState({ permission: 'granted', denied: false, confirmed: true, nextAt, lastSyncMs: syncedAt });
+      const { confirmedTimes, syncedAt } = await scheduleAndConfirm(plugin, profile, doses, readNow);
+      setState({
+        permission: 'granted',
+        denied: false,
+        nextAt: confirmedTimes[0] ?? null,
+        confirmedTimes,
+        lastSyncMs: syncedAt,
+      });
     } catch {
-      // Scheduling or confirmation failed: clear any partial batch and leave the switch off so
-      // the person can try again, without showing the permission-denied message.
+      // Cancel any partial batch, leave the saved switch as it was before this attempt, and stop.
       await cancelAllPending(plugin).catch(() => undefined);
-      if (myGen === syncGen) {
-        await db.profile.update('me', { phoneReminders: false }).catch(() => undefined);
-      }
-      setState({ permission: 'granted', denied: false, confirmed: false, nextAt: null, lastSyncMs: readNow() });
+      setState({ permission: 'granted', denied: false, nextAt: null, confirmedTimes: [], lastSyncMs: readNow() });
     }
   }).catch(() => undefined);
 }
@@ -442,17 +486,22 @@ export function syncReminders(options: SyncRemindersOptions = {}): Promise<void>
  */
 export function enablePhoneReminders(nowMs?: number): Promise<'on' | 'denied' | 'failed' | 'unavailable'> {
   if (!getNativePlugin()) return Promise.resolve('unavailable');
-  ++syncGen;
   const readNow = () => nowMs ?? nowFn();
   setState({ busy: true });
   return enqueue(async () => {
     try {
       const plugin = getNativePlugin();
       if (!plugin) return 'unavailable' as const;
-      const initialProfile = await readProfileSafe();
+
+      let initialProfile: Profile | undefined;
+      try {
+        initialProfile = await db.profile.get('me');
+      } catch {
+        return 'failed' as const;
+      }
       if (!initialProfile || !hasValidReminderSchedule(initialProfile.regimen)) {
         await ensureNoPending(plugin).catch(() => undefined);
-        setState({ denied: false, confirmed: false, nextAt: null, lastSyncMs: readNow() });
+        setState({ denied: false, nextAt: null, confirmedTimes: [], lastSyncMs: readNow() });
         return 'unavailable' as const;
       }
 
@@ -460,7 +509,6 @@ export function enablePhoneReminders(nowMs?: number): Promise<'on' | 'denied' | 
       try {
         perm = await plugin.requestPermissions();
       } catch {
-        setState({ confirmed: false, nextAt: null, denied: false, lastSyncMs: readNow() });
         return 'failed' as const;
       }
 
@@ -469,30 +517,44 @@ export function enablePhoneReminders(nowMs?: number): Promise<'on' | 'denied' | 
         if (initialProfile.phoneReminders === true) {
           await db.profile.update('me', { phoneReminders: false }).catch(() => undefined);
         }
-        setState({ permission: 'denied', denied: true, confirmed: false, nextAt: null, lastSyncMs: readNow() });
+        setState({ permission: 'denied', denied: true, nextAt: null, confirmedTimes: [], lastSyncMs: readNow() });
         return 'denied' as const;
       }
 
-      // Re-read the saved profile after the permission dialog closes (it may have changed).
-      const freshProfile = await readProfileSafe();
-      if (!freshProfile || !hasValidReminderSchedule(freshProfile.regimen)) {
-        await ensureNoPending(plugin).catch(() => undefined);
-        setState({ permission: 'granted', denied: false, confirmed: false, nextAt: null, lastSyncMs: readNow() });
-        return 'unavailable' as const;
+      // Re-read profile and doses after permission dialog closes; a read error leaves state untouched.
+      let freshProfile: Profile | undefined;
+      let doses: DoseEvent[];
+      try {
+        freshProfile = await db.profile.get('me');
+        if (!freshProfile || !hasValidReminderSchedule(freshProfile.regimen)) {
+          await ensureNoPending(plugin).catch(() => undefined);
+          setState({ permission: 'granted', denied: false, nextAt: null, confirmedTimes: [], lastSyncMs: readNow() });
+          return 'unavailable' as const;
+        }
+        doses = await db.doses.toArray();
+      } catch {
+        return 'failed' as const;
       }
 
       try {
-        const { nextAt, syncedAt } = await scheduleAndConfirm(plugin, freshProfile, readNow);
+        const { confirmedTimes, syncedAt } = await scheduleAndConfirm(plugin, freshProfile, doses, readNow);
         await db.profile.update('me', { phoneReminders: true });
-        setState({ permission: 'granted', denied: false, confirmed: true, nextAt, lastSyncMs: syncedAt });
+        writeCleanup(null);
+        setState({
+          permission: 'granted',
+          denied: false,
+          nextAt: confirmedTimes[0] ?? null,
+          confirmedTimes,
+          lastSyncMs: syncedAt,
+        });
         return 'on' as const;
       } catch {
-        // Scheduling, confirmation, or saving failed: clear any partial batch and leave switch off.
+        // First turn-on failed: cancel any partial batch, leave switch off, and stop.
         await cancelAllPending(plugin).catch(() => undefined);
         if (freshProfile.phoneReminders === true) {
           await db.profile.update('me', { phoneReminders: false }).catch(() => undefined);
         }
-        setState({ permission: 'granted', denied: false, confirmed: false, nextAt: null, lastSyncMs: readNow() });
+        setState({ permission: 'granted', denied: false, nextAt: null, confirmedTimes: [], lastSyncMs: readNow() });
         return 'failed' as const;
       }
     } finally {
@@ -502,40 +564,22 @@ export function enablePhoneReminders(nowMs?: number): Promise<'on' | 'denied' | 
 }
 
 /**
- * Turns phone reminders off: cancels all pending notifications and confirms the pending list is
- * empty BEFORE saving `phoneReminders: false`. Returns `'failed'` without marking the switch off
- * if cancelling fails or any notification remains pending.
+ * Turns phone reminders off: records the off intention durably first, cancels all pending
+ * notifications, confirms pending is empty, saves `phoneReminders: false`, and clears the marker.
+ * Reports `'off'` ONLY when pending is empty and the switch is saved as off.
  */
 export function disablePhoneReminders(): Promise<'off' | 'failed' | 'unavailable'> {
   if (!getNativePlugin()) return Promise.resolve('unavailable');
-  ++syncGen;
+  writeCleanup('off');
   setState({ busy: true });
   return enqueue(async () => {
     try {
       const plugin = getNativePlugin();
       if (!plugin) return 'unavailable' as const;
-      await cancelAllPending(plugin);
-      const profile = await readProfileSafe();
-      if (profile) {
-        await db.profile.update('me', { phoneReminders: false });
-      }
-      setState({ denied: false, confirmed: false, nextAt: null, lastSyncMs: nowFn() });
+      await finishCleanup(plugin, 'off');
       return 'off' as const;
     } catch {
-      // Cancelling failed or notifications remain pending: do NOT save phoneReminders: false or
-      // report success. Refresh nextAt from whatever is actually pending if readable.
-      const plugin = getNativePlugin();
-      if (plugin) {
-        try {
-          const pending = await plugin.getPending();
-          const list = Array.isArray(pending?.notifications) ? pending.notifications : [];
-          if (list.length > 0) {
-            setState({ nextAt: earliestPendingMs(list), lastSyncMs: nowFn() });
-          }
-        } catch {
-          /* Keep existing state when pending list cannot be read. */
-        }
-      }
+      setState({ nextAt: null, confirmedTimes: [], lastSyncMs: nowFn() });
       return 'failed' as const;
     } finally {
       setState({ busy: false });
@@ -544,49 +588,53 @@ export function disablePhoneReminders(): Promise<'off' | 'failed' | 'unavailable
 }
 
 /**
- * Cancels all pending notifications and confirms 0 remain (used by "Delete all data").
- * Rejects if cancelling fails or any notification remains pending. No-op in a browser.
+ * Cancels all pending notifications and confirms 0 remain. No-op in a browser.
  */
 export function cancelAllReminders(): Promise<void> {
   if (!getNativePlugin()) return Promise.resolve();
-  ++syncGen;
   return enqueue(async () => {
     const plugin = getNativePlugin();
     if (!plugin) return;
     await cancelAllPending(plugin);
-    setState({ denied: false, confirmed: false, nextAt: null, busy: false, lastSyncMs: nowFn() });
+    setState({ denied: false, nextAt: null, confirmedTimes: [], busy: false, lastSyncMs: nowFn() });
   });
 }
 
 /**
- * Runs a destructive wipe body with reminder rescheduling paused: cancels and confirms 0 pending
- * notifications BEFORE the wipe body runs, and re-confirms 0 pending AFTER before returning.
- * Throws without finishing if cancelling fails at either step. No-op wrapper in a browser.
+ * Starts a wipe: records the wipe intention durably, pauses reminder rescheduling, and cancels
+ * all pending notifications before the database is deleted. No-op in a browser.
  */
-export async function runWithRemindersCleared(wipeBody: () => Promise<void>): Promise<void> {
-  if (!getNativePlugin()) {
-    await wipeBody();
-    return;
-  }
-  ++syncGen;
+export async function beginWipeReminders(): Promise<void> {
+  if (!getNativePlugin()) return;
+  writeCleanup('wipe');
+  wiping = true;
   await enqueue(async () => {
     const plugin = getNativePlugin();
     if (!plugin) return;
     await cancelAllPending(plugin);
-    wiping = true;
-    setState({ denied: false, confirmed: false, nextAt: null, busy: false, lastSyncMs: nowFn() });
+    setState({ denied: false, nextAt: null, confirmedTimes: [], busy: false, lastSyncMs: nowFn() });
   });
-  try {
-    await wipeBody();
-    await enqueue(async () => {
-      const plugin = getNativePlugin();
-      if (!plugin) return;
-      await ensureNoPending(plugin);
-      setState({ denied: false, confirmed: false, nextAt: null, busy: false, lastSyncMs: nowFn() });
-    });
-  } finally {
-    wiping = false;
-  }
+}
+
+/**
+ * Finishes a wipe after the database is deleted: confirms 0 pending notifications remain and
+ * clears the durable wipe marker. If this throws, the marker remains set so the next start
+ * finishes cancelling. No-op in a browser.
+ */
+export async function finishWipeReminders(): Promise<void> {
+  if (!getNativePlugin()) return;
+  await enqueue(async () => {
+    const plugin = getNativePlugin();
+    if (!plugin) return;
+    await ensureNoPending(plugin);
+    writeCleanup(null);
+    setState({ permission: 'unknown', denied: false, nextAt: null, confirmedTimes: [], busy: false, lastSyncMs: nowFn() });
+  });
+}
+
+/** Unpauses reminder syncing after a wipe attempt finishes (used in `finally`). */
+export function endWipeReminders(): void {
+  wiping = false;
 }
 
 /**
@@ -633,7 +681,7 @@ export function configureRemindersForTest(options?: {
   }
   started = false;
   wiping = false;
-  syncGen = 0;
+  memoryCleanup = null;
   chain = Promise.resolve();
   pluginOverride = options?.plugin;
   nowFn = options?.now ?? (() => Date.now());

@@ -39,10 +39,10 @@ export function Me({ profile, d, now = Date.now(), onRedoSetup }: { profile: Pro
   const phoneAvailable = isPhoneRemindersAvailable();
   const rem = useReminderState();
   const hasSchedule = hasValidReminderSchedule(reg);
-  const phoneOn = hasSchedule && profile.phoneReminders === true && rem.permission === 'granted' && rem.confirmed && !rem.denied;
+  const phoneOn = hasSchedule && profile.phoneReminders === true && rem.permission === 'granted' && !rem.denied;
   const phoneNow = Math.max(now, rem.lastSyncMs);
   const phoneTz = profile.tz || d.tz;
-  const nextPhoneAt = phoneOn ? rem.nextAt : null;
+  const nextPhoneAt = phoneOn ? (rem.confirmedTimes.find((t) => t > phoneNow) ?? null) : null;
 
   useEffect(() => {
     if (!phoneAvailable || !hasSchedule) return;
