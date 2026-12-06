@@ -243,7 +243,10 @@ final class AppUITests: XCTestCase {
 
     // MARK: - Shared Flows
 
-    private func completeSetupUSZepbound(captureWelcome: Bool = false) {
+    private func completeSetupUSZepbound(
+        captureWelcome: Bool = false,
+        doseTime: (hour: Int, minute: Int)? = nil
+    ) {
         let usButton = app.buttons["United States"]
         tapWhenReady(usButton, message: "United States region button should appear on setup step 1")
 
@@ -268,6 +271,10 @@ final class AppUITests: XCTestCase {
         tapWhenReady(doseField, message: "Dose input field should appear after selecting Zepbound")
         doseField.typeText("2.5")
         dismissKeyboardIfPresent()
+
+        if let doseTime {
+            setUsualTimePicker(hour24: doseTime.hour, minute: doseTime.minute)
+        }
 
         let nextOnMed = app.buttons["Next"]
         waitUntilEnabled(nextOnMed, message: "Next button should be enabled after entering a valid Zepbound dose")
@@ -865,22 +872,140 @@ final class AppUITests: XCTestCase {
     }
 
     @discardableResult
-    private func waitForPendingNotificationCount(
-        _ expectedCount: Int,
+    private func waitForPendingNotificationsEmpty(
+        timeout: TimeInterval = 15,
+        message: String,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) -> Bool {
+        var isEmpty = false
+        waitUntil(timeout: timeout, message: message, file: file, line: line) { [self] in
+            guard let snap = readPendingNotificationsSnapshot(), snap.count == 0 else {
+                return false
+            }
+            isEmpty = true
+            return true
+        }
+        return isEmpty
+    }
+
+    @discardableResult
+    private func waitForPendingNotificationBatch(
+        expectedFullCount: Int,
+        expectedTitle: String,
         timeout: TimeInterval = 15,
         message: String,
         file: StaticString = #filePath,
         line: UInt = #line
     ) -> [[String: Any]] {
+        let minAcceptedCount = max(1, expectedFullCount - 1)
         var matched: [[String: Any]] = []
         waitUntil(timeout: timeout, message: message, file: file, line: line) { [self] in
-            guard let snap = readPendingNotificationsSnapshot(), snap.count == expectedCount else {
+            guard let snap = readPendingNotificationsSnapshot(),
+                  snap.count >= minAcceptedCount,
+                  snap.count <= expectedFullCount,
+                  !snap.items.isEmpty,
+                  snap.items.allSatisfy({ ($0["title"] as? String) == expectedTitle }) else {
                 return false
             }
             matched = snap.items
             return true
         }
         return matched
+    }
+
+    /// Picks a wall-clock hour at least 2+ hours away from `now` in `tz` (avoiding 02:00 DST gap).
+    private func pickSafeDoseTime(
+        now: Date = Date(),
+        tz: TimeZone,
+        minOffsetHours: Int,
+        avoidingHours: Set<Int> = []
+    ) -> (hour: Int, minute: Int) {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = tz
+        let currentHour = cal.component(.hour, from: now)
+        let startOffset = max(3, min(18, minOffsetHours))
+        for offset in startOffset..<21 {
+            let candidate = (currentHour + offset) % 24
+            if candidate == 2 || avoidingHours.contains(candidate) {
+                continue
+            }
+            return (hour: candidate, minute: 0)
+        }
+        return (hour: (currentHour + startOffset) % 24, minute: 0)
+    }
+
+    private func setUsualTimePicker(
+        hour24: Int,
+        minute: Int,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        let timeField = app.otherElements["Usual time"]
+        tapWhenReady(
+            timeField,
+            message: "Usual time field should be tappable on medication step",
+            file: file,
+            line: line
+        )
+        let firstWheel = app.pickerWheels.firstMatch
+        waitUntilExists(
+            firstWheel,
+            timeout: 10,
+            message: "iOS time picker wheels should appear after tapping Usual time",
+            file: file,
+            line: line
+        )
+
+        let wheelCount = app.pickerWheels.count
+        let h12 = hour24 % 12 == 0 ? 12 : hour24 % 12
+        let minuteStr = String(format: "%02d", minute)
+        if wheelCount == 2 {
+            app.pickerWheels.element(boundBy: 0).adjust(toPickerWheelValue: String(format: "%02d", hour24))
+            app.pickerWheels.element(boundBy: 1).adjust(toPickerWheelValue: minuteStr)
+        } else if wheelCount >= 3 {
+            let ampmWheel = app.pickerWheels.element(boundBy: 2)
+            let currentAmPm = (ampmWheel.value as? String) ?? ""
+            let isChineseAmPm = currentAmPm.contains("上") || currentAmPm.contains("下")
+            let targetAmPm = isChineseAmPm
+                ? (hour24 < 12 ? "上午" : "下午")
+                : (hour24 < 12 ? "AM" : "PM")
+            app.pickerWheels.element(boundBy: 0).adjust(toPickerWheelValue: "\(h12)")
+            app.pickerWheels.element(boundBy: 1).adjust(toPickerWheelValue: minuteStr)
+            ampmWheel.adjust(toPickerWheelValue: targetAmPm)
+        } else {
+            XCTFail("Unexpected time picker wheel count: \(wheelCount)", file: file, line: line)
+        }
+
+        let doneButton = app.toolbars.buttons
+            .matching(NSPredicate(format: "label IN %@", ["Done", "完成"]))
+            .firstMatch
+        tapWhenReady(
+            doneButton,
+            timeout: 10,
+            message: "Done button on time picker toolbar should be tappable",
+            file: file,
+            line: line
+        )
+        waitUntilNotExists(
+            firstWheel,
+            timeout: 10,
+            message: "Time picker should dismiss after tapping Done",
+            file: file,
+            line: line
+        )
+
+        let expected24 = String(format: "%02d:%02d", hour24, minute)
+        let expected12 = "\(h12):\(minuteStr)"
+        waitUntil(
+            timeout: 10,
+            message: "Usual time field should update to \(expected24) (or \(expected12)) after picker closes",
+            file: file,
+            line: line
+        ) {
+            guard let val = timeField.value as? String else { return false }
+            return val.contains(expected24) || val.contains(expected12)
+        }
     }
 
     private func tapSpringboardAlertButton(
@@ -1002,11 +1127,21 @@ final class AppUITests: XCTestCase {
         candidateExpectedBatches: [[Int64]],
         expectedTitle: String,
         expectedBody: String,
+        nowMs: Int64,
         toleranceMs: Int64 = 5_000,
         file: StaticString = #filePath,
         line: UInt = #line
     ) -> [Int64] {
+        guard !pending.isEmpty else {
+            XCTFail("Expected non-empty pending notifications batch", file: file, line: line)
+            return []
+        }
+        guard !candidateExpectedBatches.isEmpty else {
+            XCTFail("Expected at least one candidate batch of fire times", file: file, line: line)
+            return []
+        }
         XCTAssertLessThanOrEqual(pending.count, 60, "Pending notifications must never exceed 60", file: file, line: line)
+
         let actualFireTimes: [Int64] = pending.enumerated().map { idx, item in
             XCTAssertEqual(item["title"] as? String, expectedTitle, "Reminder #\(idx + 1) title mismatch", file: file, line: line)
             XCTAssertEqual(item["body"] as? String, expectedBody, "Reminder #\(idx + 1) body mismatch", file: file, line: line)
@@ -1019,25 +1154,46 @@ final class AppUITests: XCTestCase {
                 XCTFail("Reminder #\(idx + 1) missing numeric fireAtMs", file: file, line: line)
                 return 0
             }
-            return num.int64Value
-        }
-
-        // Verify strictly increasing order.
-        for i in 1..<actualFireTimes.count {
+            let fireMs = num.int64Value
             XCTAssertGreaterThan(
-                actualFireTimes[i],
-                actualFireTimes[i - 1],
-                "Pending reminder fire times must be strictly increasing at index \(i)",
+                fireMs,
+                nowMs,
+                "Reminder #\(idx + 1) fireAtMs (\(fireMs)) must be strictly in the future relative to \(nowMs)",
                 file: file,
                 line: line
             )
+            return fireMs
         }
 
-        // Pick the matching candidate batch (handles exact clock boundary crossings cleanly) and assert every item.
-        let bestExpected = candidateExpectedBatches.first { expected in
+        // Verify strictly increasing order when there are at least two items.
+        if actualFireTimes.count >= 2 {
+            for i in 1..<actualFireTimes.count {
+                XCTAssertGreaterThan(
+                    actualFireTimes[i],
+                    actualFireTimes[i - 1],
+                    "Pending reminder fire times must be strictly increasing at index \(i)",
+                    file: file,
+                    line: line
+                )
+            }
+        }
+
+        // Accept either the full expected batch or the remaining future items if the earliest
+        // notification has just fired and dropped off UNUserNotificationCenter.
+        var expandedCandidates: [[Int64]] = []
+        for expected in candidateExpectedBatches {
+            if !expected.isEmpty {
+                expandedCandidates.append(expected)
+            }
+            if expected.count > 1 {
+                expandedCandidates.append(Array(expected.dropFirst()))
+            }
+        }
+
+        let bestExpected = expandedCandidates.first { expected in
             expected.count == actualFireTimes.count &&
             zip(actualFireTimes, expected).allSatisfy { abs($0 - $1) <= toleranceMs }
-        } ?? candidateExpectedBatches[0]
+        } ?? expandedCandidates.first { $0.count == actualFireTimes.count } ?? candidateExpectedBatches[0]
 
         XCTAssertEqual(actualFireTimes.count, bestExpected.count, "Pending reminder count mismatch", file: file, line: line)
         for i in 0..<min(actualFireTimes.count, bestExpected.count) {
@@ -1062,8 +1218,11 @@ final class AppUITests: XCTestCase {
             springboardAlert().exists,
             "Notification permission alert must not appear on app launch"
         )
+
+        // Pick a weekly dose time at least 2+ hours away from the current clock (and distinct from default 21:00).
+        let weeklyTime = pickSafeDoseTime(tz: tz, minOffsetHours: 4, avoidingHours: [21])
         let setupBefore = Date()
-        completeSetupUSZepbound()
+        completeSetupUSZepbound(doseTime: weeklyTime)
         let setupAfter = Date()
         XCTAssertFalse(
             springboardAlert().exists,
@@ -1096,32 +1255,52 @@ final class AppUITests: XCTestCase {
             "Denied message must not appear after allowing notifications"
         )
 
-        let pending = waitForPendingNotificationCount(
-            12,
-            message: "Weekly schedule should register 12 pending local notifications in UNUserNotificationCenter"
-        )
+        // Compute Me's expected Next text directly from the saved weekly schedule and current clock.
         let weeklyCandidates = [
-            expectedWeeklyFireTimesMs(anchorDate: setupBefore, tz: tz, hour: 21, minute: 0, count: 12),
-            expectedWeeklyFireTimesMs(anchorDate: setupAfter, tz: tz, hour: 21, minute: 0, count: 12),
+            expectedWeeklyFireTimesMs(anchorDate: setupBefore, tz: tz, hour: weeklyTime.hour, minute: weeklyTime.minute, count: 12),
+            expectedWeeklyFireTimesMs(anchorDate: setupAfter, tz: tz, hour: weeklyTime.hour, minute: weeklyTime.minute, count: 12),
         ]
+        let nowAfterAllow = Date()
+        let expectedWeeklyLabels = Array(Set(weeklyCandidates.compactMap { batch -> String? in
+            guard let firstMs = batch.first else { return nil }
+            return "Reminders are on. Next: \(formatExpectedWhen(fireAtMs: firstMs, nowDate: nowAfterAllow, tz: tz))"
+        }))
+        XCTAssertFalse(expectedWeeklyLabels.isEmpty, "Expected non-empty weekly schedule labels")
+        let exactNextText = app.staticTexts
+            .matching(NSPredicate(format: "label IN %@", expectedWeeklyLabels))
+            .firstMatch
+        waitUntilExists(
+            exactNextText,
+            message: "Me must show exact next reminder in \(expectedWeeklyLabels) from the saved weekly schedule"
+        )
+        let displayedWeeklyNext = exactNextText.label
+
+        // Independently verify the real UNUserNotificationCenter pending list matches the schedule,
+        // every pending time is in the future, and its first item equals what Me shows as Next.
+        let pending = waitForPendingNotificationBatch(
+            expectedFullCount: 12,
+            expectedTitle: "Time to log your shot",
+            message: "Weekly schedule should register pending local notifications in UNUserNotificationCenter"
+        )
+        let pendingCheckNow = Date()
+        let pendingCheckNowMs = Int64((pendingCheckNow.timeIntervalSince1970 * 1000.0).rounded())
         let matchedWeekly = assertPendingBatchMatches(
             pending,
             candidateExpectedBatches: weeklyCandidates,
             expectedTitle: "Time to log your shot",
-            expectedBody: "Open the app to log it."
+            expectedBody: "Open the app to log it.",
+            nowMs: pendingCheckNowMs
         )
-
-        // Compare Me's displayed "Reminders are on. Next: ..." against the actual first pending fire time.
-        let nowAfterAllow = Date()
-        let expectedFirstWhen = formatExpectedWhen(fireAtMs: matchedWeekly[0], nowDate: nowAfterAllow, tz: tz)
-        let actualPendingFirstMs = (pending[0]["fireAtMs"] as? NSNumber)?.int64Value ?? 0
-        let actualFirstWhen = formatExpectedWhen(fireAtMs: actualPendingFirstMs, nowDate: nowAfterAllow, tz: tz)
-        XCTAssertEqual(actualFirstWhen, expectedFirstWhen, "First pending fire time must format identically to expected first slot")
-        let exactNextText = app.staticTexts["Reminders are on. Next: \(expectedFirstWhen)"]
-        waitUntilExists(
-            exactNextText,
-            message: "Me must show exact next reminder 'Reminders are on. Next: \(expectedFirstWhen)' matching pending[0]"
-        )
+        guard let firstPending = pending.first,
+              let actualPendingFirstMs = (firstPending["fireAtMs"] as? NSNumber)?.int64Value,
+              let matchedFirstMs = matchedWeekly.first else {
+            XCTFail("Expected at least one pending weekly notification after Allow")
+            return
+        }
+        let actualFirstWhen = formatExpectedWhen(fireAtMs: actualPendingFirstMs, nowDate: pendingCheckNow, tz: tz)
+        let matchedFirstWhen = formatExpectedWhen(fireAtMs: matchedFirstMs, nowDate: pendingCheckNow, tz: tz)
+        XCTAssertEqual("Reminders are on. Next: \(actualFirstWhen)", displayedWeeklyNext, "First pending notification must equal what Me shows as Next")
+        XCTAssertEqual(actualFirstWhen, matchedFirstWhen, "First pending notification must match expected weekly slot")
 
         // Scroll slightly if needed so the status text below the button is clearly visible in the screenshot.
         let webView = app.webViews.firstMatch
@@ -1130,8 +1309,9 @@ final class AppUITests: XCTestCase {
         }
         captureScreenshot("09-reminders-on")
 
-        // Redo setup from Me (changing medication & schedule to daily Rybelsus 08:00), then relaunch
-        // to verify the switch was kept in the same DB write and notifications rescheduled from the saved profile.
+        // Redo setup from Me (changing medication & schedule to daily Rybelsus at a new safe time),
+        // then relaunch to verify reminders stayed ON and pending notifications follow the new time.
+        let dailyTime = pickSafeDoseTime(tz: tz, minOffsetHours: 7, avoidingHours: [weeklyTime.hour, 8])
         let redoButton = app.buttons["Change medication or redo setup"]
         if webView.exists && !redoButton.isHittable {
             scrollUpUntilHittable(redoButton, in: webView, maxSwipes: 6)
@@ -1156,8 +1336,10 @@ final class AppUITests: XCTestCase {
         doseField.typeText("3")
         dismissKeyboardIfPresent()
 
+        setUsualTimePicker(hour24: dailyTime.hour, minute: dailyTime.minute)
+
         let nextOnMed = app.buttons["Next"]
-        waitUntilEnabled(nextOnMed, message: "Next button should be enabled after entering Rybelsus dose")
+        waitUntilEnabled(nextOnMed, message: "Next button should be enabled after entering Rybelsus dose and time")
         tapWhenReady(nextOnMed, message: "Next button on medication step should be tappable")
 
         waitUntilExists(app.staticTexts["Your weight"], message: "Redo step 3 (weight) should open")
@@ -1174,22 +1356,25 @@ final class AppUITests: XCTestCase {
         waitUntilExists(app.buttons["Log pill"], message: "Log pill quick action should appear after switching to Rybelsus")
         let redoAfter = Date()
 
-        let dailyPending = waitForPendingNotificationCount(
-            30,
-            message: "Redoing setup to daily Rybelsus must reschedule 30 daily pill notifications"
+        let dailyPending = waitForPendingNotificationBatch(
+            expectedFullCount: 30,
+            expectedTitle: "Time to log your pill",
+            message: "Redoing setup to daily Rybelsus must reschedule daily pill notifications at the new time"
         )
+        let dailyCheckNowMs = Int64((Date().timeIntervalSince1970 * 1000.0).rounded())
         let dailyCandidates = [
-            expectedDailyFireTimesMs(nowDate: redoBefore, tz: tz, hour: 8, minute: 0, count: 30),
-            expectedDailyFireTimesMs(nowDate: redoAfter, tz: tz, hour: 8, minute: 0, count: 30),
+            expectedDailyFireTimesMs(nowDate: redoBefore, tz: tz, hour: dailyTime.hour, minute: dailyTime.minute, count: 30),
+            expectedDailyFireTimesMs(nowDate: redoAfter, tz: tz, hour: dailyTime.hour, minute: dailyTime.minute, count: 30),
         ]
         _ = assertPendingBatchMatches(
             dailyPending,
             candidateExpectedBatches: dailyCandidates,
             expectedTitle: "Time to log your pill",
-            expectedBody: "Open the app to log it."
+            expectedBody: "Open the app to log it.",
+            nowMs: dailyCheckNowMs
         )
 
-        // Terminate and relaunch WITHOUT reset to confirm switch + new regimen persisted in one write.
+        // Terminate and relaunch WITHOUT reset to confirm switch + new regimen persisted.
         let relaunchBefore = Date()
         app.terminate()
         app.launchArguments = ["--uitest-probe-notifications", "-AutomaticMinimizationEnabled", "NO"]
@@ -1204,30 +1389,56 @@ final class AppUITests: XCTestCase {
             staticTextContaining("Reminders are on. Next: "),
             message: "Me after relaunch should show 'Reminders are on. Next: ...' for daily Rybelsus"
         )
-        let pendingAfterRelaunch = waitForPendingNotificationCount(
-            30,
-            message: "30 daily pill notifications must remain scheduled after relaunch"
-        )
+
         let relaunchNow = Date()
+        let relaunchCandidates = [
+            expectedDailyFireTimesMs(nowDate: relaunchBefore, tz: tz, hour: dailyTime.hour, minute: dailyTime.minute, count: 30),
+            expectedDailyFireTimesMs(nowDate: relaunchNow, tz: tz, hour: dailyTime.hour, minute: dailyTime.minute, count: 30),
+        ]
+        let expectedDailyLabels = Array(Set(relaunchCandidates.compactMap { batch -> String? in
+            guard let firstMs = batch.first else { return nil }
+            return "Reminders are on. Next: \(formatExpectedWhen(fireAtMs: firstMs, nowDate: relaunchNow, tz: tz))"
+        }))
+        XCTAssertFalse(expectedDailyLabels.isEmpty, "Expected non-empty daily schedule labels after relaunch")
+        let relaunchNextText = app.staticTexts
+            .matching(NSPredicate(format: "label IN %@", expectedDailyLabels))
+            .firstMatch
+        waitUntilExists(
+            relaunchNextText,
+            message: "Me after relaunch must show one of \(expectedDailyLabels) from the saved daily schedule"
+        )
+        let displayedDailyNext = relaunchNextText.label
+
+        let pendingAfterRelaunch = waitForPendingNotificationBatch(
+            expectedFullCount: 30,
+            expectedTitle: "Time to log your pill",
+            message: "Daily pill notifications must remain scheduled after relaunch"
+        )
+        let relaunchCheckNow = Date()
+        let relaunchCheckNowMs = Int64((relaunchCheckNow.timeIntervalSince1970 * 1000.0).rounded())
         let matchedAfterRelaunch = assertPendingBatchMatches(
             pendingAfterRelaunch,
-            candidateExpectedBatches: [
-                expectedDailyFireTimesMs(nowDate: relaunchBefore, tz: tz, hour: 8, minute: 0, count: 30),
-                expectedDailyFireTimesMs(nowDate: relaunchNow, tz: tz, hour: 8, minute: 0, count: 30),
-            ],
+            candidateExpectedBatches: relaunchCandidates,
             expectedTitle: "Time to log your pill",
-            expectedBody: "Open the app to log it."
+            expectedBody: "Open the app to log it.",
+            nowMs: relaunchCheckNowMs
         )
-        let actualRelaunchFirstMs = (pendingAfterRelaunch[0]["fireAtMs"] as? NSNumber)?.int64Value ?? 0
-        let expectedAfterRelaunchWhen = formatExpectedWhen(fireAtMs: actualRelaunchFirstMs, nowDate: relaunchNow, tz: tz)
+        guard let firstRelaunchPending = pendingAfterRelaunch.first,
+              let actualRelaunchFirstMs = (firstRelaunchPending["fireAtMs"] as? NSNumber)?.int64Value,
+              let matchedRelaunchFirstMs = matchedAfterRelaunch.first else {
+            XCTFail("Expected at least one pending daily notification after relaunch")
+            return
+        }
+        let actualRelaunchWhen = formatExpectedWhen(fireAtMs: actualRelaunchFirstMs, nowDate: relaunchCheckNow, tz: tz)
         XCTAssertEqual(
-            expectedAfterRelaunchWhen,
-            formatExpectedWhen(fireAtMs: matchedAfterRelaunch[0], nowDate: relaunchNow, tz: tz),
-            "First pending fire time after relaunch must match expected daily slot"
+            "Reminders are on. Next: \(actualRelaunchWhen)",
+            displayedDailyNext,
+            "First pending notification after relaunch must equal what Me shows as Next"
         )
-        waitUntilExists(
-            app.staticTexts["Reminders are on. Next: \(expectedAfterRelaunchWhen)"],
-            message: "Me after relaunch must show 'Reminders are on. Next: \(expectedAfterRelaunchWhen)' matching pending[0]"
+        XCTAssertEqual(
+            actualRelaunchWhen,
+            formatExpectedWhen(fireAtMs: matchedRelaunchFirstMs, nowDate: relaunchCheckNow, tz: tz),
+            "First pending fire time after relaunch must match expected daily slot"
         )
     }
 
@@ -1235,7 +1446,9 @@ final class AppUITests: XCTestCase {
 
     func test10_phoneRemindersTurnOffRestoresToggle() {
         launchFresh(probeNotifications: true)
-        completeSetupUSZepbound()
+        let tz = webViewTimeZone()
+        let weeklyTime = pickSafeDoseTime(tz: tz, minOffsetHours: 4, avoidingHours: [21])
+        completeSetupUSZepbound(doseTime: weeklyTime)
         openMePhoneRemindersSection()
 
         let turnOnButton = app.buttons["Turn on reminders"]
@@ -1259,10 +1472,12 @@ final class AppUITests: XCTestCase {
             staticTextContaining("Reminders are on. Next: "),
             message: "Next reminder text should appear before turning off"
         )
-        waitForPendingNotificationCount(
-            12,
-            message: "Should have 12 pending notifications before turning off"
+        let pendingBeforeOff = waitForPendingNotificationBatch(
+            expectedFullCount: 12,
+            expectedTitle: "Time to log your shot",
+            message: "Should have pending notifications scheduled before turning off"
         )
+        XCTAssertFalse(pendingBeforeOff.isEmpty, "Should have at least one pending notification before turning off")
 
         tapWhenReady(turnOffButton, message: "Turn off reminders button should be tappable")
 
@@ -1280,8 +1495,7 @@ final class AppUITests: XCTestCase {
             staticTextContaining("Reminders are on.").exists,
             "Active reminder status text should disappear after turning off"
         )
-        waitForPendingNotificationCount(
-            0,
+        waitForPendingNotificationsEmpty(
             message: "Turning off reminders must cancel all pending notifications (0 remaining)"
         )
 
@@ -1292,11 +1506,17 @@ final class AppUITests: XCTestCase {
 
     func test11_phoneRemindersDenyShowsDeniedAndStaysOff() {
         launchFresh(probeNotifications: true)
+        let tz = webViewTimeZone()
         XCTAssertFalse(
             springboardAlert().exists,
             "Notification permission alert must not appear on app launch"
         )
-        completeSetupUSZepbound()
+        let weeklyTime = pickSafeDoseTime(tz: tz, minOffsetHours: 4, avoidingHours: [21])
+        completeSetupUSZepbound(doseTime: weeklyTime)
+        XCTAssertFalse(
+            springboardAlert().exists,
+            "Notification permission alert must not appear immediately after setup"
+        )
         openMePhoneRemindersSection()
 
         let turnOnButton = app.buttons["Turn on reminders"]
@@ -1323,8 +1543,7 @@ final class AppUITests: XCTestCase {
             staticTextContaining("Reminders are on.").exists,
             "Active reminder text must not appear when permission is denied"
         )
-        waitForPendingNotificationCount(
-            0,
+        waitForPendingNotificationsEmpty(
             message: "Denied permission must leave 0 pending notifications"
         )
         XCTAssertEqual(app.state, .runningForeground, "App should remain running in the foreground without crashing")

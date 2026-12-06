@@ -142,10 +142,6 @@ private final class SafeTopContainerViewController: UIViewController {
             ]
             guard let data = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]),
                   let json = String(data: data, encoding: .utf8) else { return }
-            if let cachesDir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first {
-                let snapshotUrl = cachesDir.appendingPathComponent("uitest-pending-notifications.json")
-                try? data.write(to: snapshotUrl, options: .atomic)
-            }
             DispatchQueue.main.async {
                 self?.pendingProbeView?.accessibilityValue = json
             }
