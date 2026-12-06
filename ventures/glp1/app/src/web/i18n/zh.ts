@@ -259,6 +259,7 @@ export const hans: Messages = {
   'me.reminder.phone.none': '提醒已开启。记下一次用药后会设好下一次提醒。',
   'me.reminder.phone.denied': '手机设置里关闭了本应用的通知。请先在设置里打开，再试一次。',
   'me.reminder.phone.setupFirst': '请先设置你的药和用药时间。',
+  'me.reminder.phone.notActive': '提醒只在用药期间有用。重新开始用药后可以再打开。',
   'me.protein.title': '蛋白目标',
   'me.protein.auto': '自动计算',
   'me.protein.manual': '自己填',

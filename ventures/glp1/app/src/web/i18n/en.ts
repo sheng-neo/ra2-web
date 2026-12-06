@@ -279,6 +279,8 @@ export const en = {
   'me.reminder.phone.none': 'Reminders are on. The next one is set after you log a dose.',
   'me.reminder.phone.denied': 'Notifications are turned off for this app in your phone settings. Turn them on there, then try again.',
   'me.reminder.phone.setupFirst': 'Set your medication and its time first.',
+  // Shown when the course is stopped, paused or not started: there is no dose to remind about.
+  'me.reminder.phone.notActive': 'Reminders are for the time you are taking your medication. You can turn them on once you are taking it again.',
   'me.protein.title': 'Protein target',
   'me.protein.auto': 'Automatic',
   'me.protein.manual': 'Enter my own',
