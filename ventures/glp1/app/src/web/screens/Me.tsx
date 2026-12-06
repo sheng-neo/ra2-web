@@ -22,8 +22,8 @@ import { LANGUAGE_NAMES, msg, useT } from '../i18n';
 import {
   disablePhoneReminders,
   enablePhoneReminders,
+  hasValidReminderSchedule,
   isPhoneRemindersAvailable,
-  nextReminderTime,
   syncReminders,
   useReminderState,
 } from '../reminders';
@@ -38,17 +38,20 @@ export function Me({ profile, d, now = Date.now(), onRedoSetup }: { profile: Pro
   const [manual, setManual] = useState(String(profile.proteinManualG ?? ''));
   const phoneAvailable = isPhoneRemindersAvailable();
   const rem = useReminderState();
-  const hasSchedule = Boolean(reg?.schedule);
-  const phoneOn = hasSchedule && profile.phoneReminders === true && rem.permission === 'granted' && !rem.denied;
+  const hasSchedule = hasValidReminderSchedule(reg);
+  const phoneOn = hasSchedule && profile.phoneReminders === true && rem.permission === 'granted' && rem.confirmed && !rem.denied;
   const phoneNow = Math.max(now, rem.lastSyncMs);
   const phoneTz = profile.tz || d.tz;
-  const nextPhoneAt = phoneOn ? nextReminderTime(profile, d.lastDose?.occurredAt ?? null, phoneNow) : null;
+  const nextPhoneAt = phoneOn ? rem.nextAt : null;
 
   useEffect(() => {
-    if (phoneAvailable && profile.phoneReminders === true && rem.permission === 'unknown') {
+    if (!phoneAvailable || !hasSchedule) return;
+    if (profile.phoneReminders === true && rem.permission === 'unknown') {
+      void syncReminders();
+    } else if (phoneOn && !rem.busy && rem.nextAt !== null && now >= rem.nextAt && now > rem.lastSyncMs) {
       void syncReminders();
     }
-  }, [phoneAvailable, profile.phoneReminders, rem.permission]);
+  }, [phoneAvailable, hasSchedule, profile.phoneReminders, rem.permission, phoneOn, rem.busy, rem.nextAt, rem.lastSyncMs, now]);
 
   const togglePhoneReminders = () => {
     if (phoneOn) void disablePhoneReminders();
@@ -91,7 +94,7 @@ export function Me({ profile, d, now = Date.now(), onRedoSetup }: { profile: Pro
               {regimenLabel(reg, profile.region, lang)}
               {reg.doseAmount ? ` · ${reg.doseAmount} ${doseUnitLabel(reg.doseUnit, lang)}` : ''}
             </p>
-            <p className="muted">{scheduleText(reg.schedule, lang)}</p>
+            {hasSchedule && <p className="muted">{scheduleText(reg.schedule, lang)}</p>}
             <Chips
               options={(['escalating', 'maintenance', 'paused', 'stopped'] as CourseStatus[]).map((s) => ({ value: s, label: statusLabel(s, lang) }))}
               value={reg.status}
@@ -156,7 +159,7 @@ export function Me({ profile, d, now = Date.now(), onRedoSetup }: { profile: Pro
       <Card>
         <h3>{t('me.reminder.title')}</h3>
         <p className="muted">{t('me.reminder.body')}</p>
-        <button className="btn primary" disabled={!reg || d.nextDue === null} onClick={addToCalendar}>
+        <button className="btn primary" disabled={!hasSchedule || d.nextDue === null} onClick={addToCalendar}>
           {t('me.reminder.add')}
         </button>
         <p className="fine">{t('me.reminder.note')}</p>

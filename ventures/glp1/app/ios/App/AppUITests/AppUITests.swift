@@ -147,6 +147,19 @@ final class AppUITests: XCTestCase {
         }
     }
 
+    private func scrollUpUntilHittable(
+        _ element: XCUIElement,
+        in container: XCUIElement,
+        maxSwipes: Int = 6
+    ) {
+        for _ in 0..<maxSwipes {
+            if element.exists && element.isHittable {
+                return
+            }
+            container.swipeDown()
+        }
+    }
+
     private func tapWhenReady(
         _ element: XCUIElement,
         timeout: TimeInterval? = nil,
@@ -899,15 +912,159 @@ final class AppUITests: XCTestCase {
         )
     }
 
-    // MARK: - 9. Me -> Turn on reminders -> system permission prompt -> Allow -> "Reminders are on. Next: ..."
+    private func webViewTimeZone(
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) -> TimeZone {
+        let tzWindow = app.windows
+            .matching(NSPredicate(format: "identifier BEGINSWITH %@", "uitest-webview-tz:"))
+            .firstMatch
+        waitUntilExists(
+            tzWindow,
+            timeout: 10,
+            message: "Expected UITest build to report WKWebView time zone via window accessibilityIdentifier",
+            file: file,
+            line: line
+        )
+        let prefix = "uitest-webview-tz:"
+        let tzId = String(tzWindow.identifier.dropFirst(prefix.count))
+        guard let tz = TimeZone(identifier: tzId) else {
+            XCTFail("Unknown WKWebView time zone identifier '\(tzId)'", file: file, line: line)
+            return TimeZone.current
+        }
+        return tz
+    }
+
+    private func addCalendarDays(year: Int, month: Int, day: Int, deltaDays: Int) -> (year: Int, month: Int, day: Int) {
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(secondsFromGMT: 0)!
+        let base = utc.date(from: DateComponents(year: year, month: month, day: day, hour: 12))!
+        let shifted = utc.date(byAdding: .day, value: deltaDays, to: base)!
+        let out = utc.dateComponents([.year, .month, .day], from: shifted)
+        return (out.year!, out.month!, out.day!)
+    }
+
+    private func wallClockMs(year: Int, month: Int, day: Int, hour: Int, minute: Int, tz: TimeZone) -> Int64 {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = tz
+        let comps = DateComponents(timeZone: tz, year: year, month: month, day: day, hour: hour, minute: minute, second: 0)
+        guard let date = cal.date(from: comps) else {
+            XCTFail("Failed to build wall-clock date \(year)-\(month)-\(day) \(hour):\(minute) in \(tz.identifier)")
+            return 0
+        }
+        return Int64((date.timeIntervalSince1970 * 1000.0).rounded())
+    }
+
+    /// Weekly slots matching `reminderTimes` after setup imports a dose 2 days ago (`lastDose + 72h = setup + 24h`).
+    private func expectedWeeklyFireTimesMs(anchorDate: Date, tz: TimeZone, hour: Int, minute: Int, count: Int) -> [Int64] {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = tz
+        let p = cal.dateComponents([.year, .month, .day], from: anchorDate)
+        return (0..<count).map { i in
+            let d = addCalendarDays(year: p.year!, month: p.month!, day: p.day!, deltaDays: 7 * (i + 1))
+            return wallClockMs(year: d.year, month: d.month, day: d.day, hour: hour, minute: minute, tz: tz)
+        }
+    }
+
+    /// Daily slots matching `reminderTimes` for a daily schedule strictly after `nowDate` (with lastDose 2 days ago).
+    private func expectedDailyFireTimesMs(nowDate: Date, tz: TimeZone, hour: Int, minute: Int, count: Int) -> [Int64] {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = tz
+        let nowMs = Int64((nowDate.timeIntervalSince1970 * 1000.0).rounded())
+        let p = cal.dateComponents([.year, .month, .day], from: nowDate)
+        let todaySlot = wallClockMs(year: p.year!, month: p.month!, day: p.day!, hour: hour, minute: minute, tz: tz)
+        let startOffset = todaySlot > nowMs ? 0 : 1
+        return (0..<count).map { i in
+            let d = addCalendarDays(year: p.year!, month: p.month!, day: p.day!, deltaDays: startOffset + i)
+            return wallClockMs(year: d.year, month: d.month, day: d.day, hour: hour, minute: minute, tz: tz)
+        }
+    }
+
+    /// Matches `fmtWhen` in `src/core/tz.ts` for English ("Today 9:00 PM" or "Sat 9:00 PM").
+    private func formatExpectedWhen(fireAtMs: Int64, nowDate: Date, tz: TimeZone) -> String {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = tz
+        let fireDate = Date(timeIntervalSince1970: Double(fireAtMs) / 1000.0)
+        let a = cal.dateComponents([.year, .month, .day, .hour, .minute, .weekday], from: fireDate)
+        let b = cal.dateComponents([.year, .month, .day], from: nowDate)
+        let sameDay = a.year == b.year && a.month == b.month && a.day == b.day
+        let weekdays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+        let dayText = sameDay ? "Today" : weekdays[(a.weekday! - 1) % 7]
+        let hour = a.hour!
+        let minute = a.minute!
+        let h12 = hour % 12 == 0 ? 12 : hour % 12
+        let ampm = hour < 12 ? "AM" : "PM"
+        return String(format: "%@ %d:%02d %@", dayText, h12, minute, ampm)
+    }
+
+    private func assertPendingBatchMatches(
+        _ pending: [[String: Any]],
+        candidateExpectedBatches: [[Int64]],
+        expectedTitle: String,
+        expectedBody: String,
+        toleranceMs: Int64 = 5_000,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) -> [Int64] {
+        XCTAssertLessThanOrEqual(pending.count, 60, "Pending notifications must never exceed 60", file: file, line: line)
+        let actualFireTimes: [Int64] = pending.enumerated().map { idx, item in
+            XCTAssertEqual(item["title"] as? String, expectedTitle, "Reminder #\(idx + 1) title mismatch", file: file, line: line)
+            XCTAssertEqual(item["body"] as? String, expectedBody, "Reminder #\(idx + 1) body mismatch", file: file, line: line)
+            XCTAssertEqual(item["hasSound"] as? Bool, true, "Reminder #\(idx + 1) should include default sound", file: file, line: line)
+            XCTAssertEqual(item["repeats"] as? Bool, false, "Reminder #\(idx + 1) must not repeat", file: file, line: line)
+            XCTAssertEqual(item["attachments"] as? Int, 0, "Reminder #\(idx + 1) must not carry attachments", file: file, line: line)
+            XCTAssertEqual(item["category"] as? String, "", "Reminder #\(idx + 1) must not attach action buttons", file: file, line: line)
+            XCTAssertNil(item["badge"], "Reminder #\(idx + 1) must not set a badge number", file: file, line: line)
+            guard let num = item["fireAtMs"] as? NSNumber else {
+                XCTFail("Reminder #\(idx + 1) missing numeric fireAtMs", file: file, line: line)
+                return 0
+            }
+            return num.int64Value
+        }
+
+        // Verify strictly increasing order.
+        for i in 1..<actualFireTimes.count {
+            XCTAssertGreaterThan(
+                actualFireTimes[i],
+                actualFireTimes[i - 1],
+                "Pending reminder fire times must be strictly increasing at index \(i)",
+                file: file,
+                line: line
+            )
+        }
+
+        // Pick the matching candidate batch (handles exact clock boundary crossings cleanly) and assert every item.
+        let bestExpected = candidateExpectedBatches.first { expected in
+            expected.count == actualFireTimes.count &&
+            zip(actualFireTimes, expected).allSatisfy { abs($0 - $1) <= toleranceMs }
+        } ?? candidateExpectedBatches[0]
+
+        XCTAssertEqual(actualFireTimes.count, bestExpected.count, "Pending reminder count mismatch", file: file, line: line)
+        for i in 0..<min(actualFireTimes.count, bestExpected.count) {
+            let diff = abs(actualFireTimes[i] - bestExpected[i])
+            XCTAssertLessThanOrEqual(
+                diff,
+                toleranceMs,
+                "Reminder #\(i + 1) fireAtMs (\(actualFireTimes[i])) differed from expected (\(bestExpected[i])) by \(diff) ms",
+                file: file,
+                line: line
+            )
+        }
+        return bestExpected
+    }
+
+    // MARK: - 9. Me -> Turn on reminders -> Allow -> verify every fire time & Me Next -> redo setup -> relaunch
 
     func test09_phoneRemindersAllowShowsNext() {
         launchFresh(probeNotifications: true)
+        let tz = webViewTimeZone()
         XCTAssertFalse(
             springboardAlert().exists,
             "Notification permission alert must not appear on app launch"
         )
+        let setupBefore = Date()
         completeSetupUSZepbound()
+        let setupAfter = Date()
         XCTAssertFalse(
             springboardAlert().exists,
             "Notification permission alert must not appear immediately after setup"
@@ -943,22 +1100,120 @@ final class AppUITests: XCTestCase {
             12,
             message: "Weekly schedule should register 12 pending local notifications in UNUserNotificationCenter"
         )
-        XCTAssertLessThanOrEqual(pending.count, 60, "Pending notifications must never exceed 60")
-        for item in pending {
-            XCTAssertEqual(item["title"] as? String, "Time to log your shot", "Shot reminder title must match reminderText")
-            XCTAssertEqual(item["body"] as? String, "Open the app to log it.", "Shot reminder body must match reminderText")
-            XCTAssertEqual(item["repeats"] as? Bool, false, "Notifications must not use system repeating triggers")
-            XCTAssertEqual(item["attachments"] as? Int, 0, "Notifications must not carry image attachments")
-            XCTAssertEqual(item["category"] as? String, "", "Notifications must not attach action buttons")
-            XCTAssertNil(item["badge"], "Notifications must not set a badge number")
-        }
+        let weeklyCandidates = [
+            expectedWeeklyFireTimesMs(anchorDate: setupBefore, tz: tz, hour: 21, minute: 0, count: 12),
+            expectedWeeklyFireTimesMs(anchorDate: setupAfter, tz: tz, hour: 21, minute: 0, count: 12),
+        ]
+        let matchedWeekly = assertPendingBatchMatches(
+            pending,
+            candidateExpectedBatches: weeklyCandidates,
+            expectedTitle: "Time to log your shot",
+            expectedBody: "Open the app to log it."
+        )
+
+        // Compare Me's displayed "Reminders are on. Next: ..." against the actual first pending fire time.
+        let nowAfterAllow = Date()
+        let expectedFirstWhen = formatExpectedWhen(fireAtMs: matchedWeekly[0], nowDate: nowAfterAllow, tz: tz)
+        let actualPendingFirstMs = (pending[0]["fireAtMs"] as? NSNumber)?.int64Value ?? 0
+        let actualFirstWhen = formatExpectedWhen(fireAtMs: actualPendingFirstMs, nowDate: nowAfterAllow, tz: tz)
+        XCTAssertEqual(actualFirstWhen, expectedFirstWhen, "First pending fire time must format identically to expected first slot")
+        let exactNextText = app.staticTexts["Reminders are on. Next: \(expectedFirstWhen)"]
+        waitUntilExists(
+            exactNextText,
+            message: "Me must show exact next reminder 'Reminders are on. Next: \(expectedFirstWhen)' matching pending[0]"
+        )
 
         // Scroll slightly if needed so the status text below the button is clearly visible in the screenshot.
         let webView = app.webViews.firstMatch
-        if webView.exists && !nextLine.isHittable {
-            scrollUntilHittable(nextLine, in: webView, maxSwipes: 3)
+        if webView.exists && !exactNextText.isHittable {
+            scrollUntilHittable(exactNextText, in: webView, maxSwipes: 3)
         }
         captureScreenshot("09-reminders-on")
+
+        // Redo setup from Me (changing medication & schedule to daily Rybelsus 08:00), then relaunch
+        // to verify the switch was kept in the same DB write and notifications rescheduled from the saved profile.
+        let redoButton = app.buttons["Change medication or redo setup"]
+        if webView.exists && !redoButton.isHittable {
+            scrollUpUntilHittable(redoButton, in: webView, maxSwipes: 6)
+        }
+        tapWhenReady(redoButton, message: "Change medication or redo setup button should be tappable on Me")
+
+        waitUntilExists(app.staticTexts["Hi, I'm your GLP-1 companion"], message: "Redo setup should open step 1")
+        tapWhenReady(app.buttons["Next"], message: "Next button should appear on redo step 1")
+
+        waitUntilExists(app.staticTexts["Which medication do you take?"], message: "Redo step 2 (medication) should open")
+        let searchField = app.textFields["Search by name"]
+        tapWhenReady(searchField, message: "Medication search field should be tappable on redo step 2")
+        searchField.typeText("Rybelsus")
+        dismissKeyboardIfPresent()
+
+        let rybelsusButton = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Rybelsus")).firstMatch
+        tapWhenReady(rybelsusButton, message: "Rybelsus medication option should be selectable")
+
+        let doseField = app.textFields.matching(NSPredicate(format: "placeholderValue == %@", "For example, 3")).firstMatch
+        waitUntilExists(doseField, message: "Rybelsus dose input ('For example, 3') should appear after selecting Rybelsus")
+        tapWhenReady(doseField, message: "Dose input field should be tappable after selecting Rybelsus")
+        doseField.typeText("3")
+        dismissKeyboardIfPresent()
+
+        let nextOnMed = app.buttons["Next"]
+        waitUntilEnabled(nextOnMed, message: "Next button should be enabled after entering Rybelsus dose")
+        tapWhenReady(nextOnMed, message: "Next button on medication step should be tappable")
+
+        waitUntilExists(app.staticTexts["Your weight"], message: "Redo step 3 (weight) should open")
+        tapWhenReady(app.buttons["Next"], message: "Next button on weight step should be tappable")
+
+        waitUntilExists(app.staticTexts["A few safety questions"], message: "Redo step 4 (safety) should open")
+        tapWhenReady(app.buttons["Next"], message: "Next button on safety step should be tappable")
+
+        waitUntilExists(app.staticTexts["Three quick questions"], message: "Redo step 5 (three quick questions) should open")
+        let redoBefore = Date()
+        tapWhenReady(app.buttons["Start"], message: "Start button on final redo setup step should be tappable")
+
+        waitUntilExists(app.staticTexts["Today's log"], message: "Today screen should load after redoing setup")
+        waitUntilExists(app.buttons["Log pill"], message: "Log pill quick action should appear after switching to Rybelsus")
+        let redoAfter = Date()
+
+        let dailyPending = waitForPendingNotificationCount(
+            30,
+            message: "Redoing setup to daily Rybelsus must reschedule 30 daily pill notifications"
+        )
+        let dailyCandidates = [
+            expectedDailyFireTimesMs(nowDate: redoBefore, tz: tz, hour: 8, minute: 0, count: 30),
+            expectedDailyFireTimesMs(nowDate: redoAfter, tz: tz, hour: 8, minute: 0, count: 30),
+        ]
+        let matchedDaily = assertPendingBatchMatches(
+            dailyPending,
+            candidateExpectedBatches: dailyCandidates,
+            expectedTitle: "Time to log your pill",
+            expectedBody: "Open the app to log it."
+        )
+
+        // Terminate and relaunch WITHOUT reset to confirm switch + new regimen persisted in one write.
+        app.terminate()
+        app.launchArguments = ["--uitest-probe-notifications", "-AutomaticMinimizationEnabled", "NO"]
+        app.launch()
+
+        waitUntilExists(app.staticTexts["Today's log"], message: "Relaunch after redo setup should open directly on Today")
+        waitUntilExists(app.buttons["Log pill"], message: "Rybelsus regimen should persist across relaunch")
+
+        openMePhoneRemindersSection()
+        waitUntilExists(app.buttons["Turn off reminders"], message: "Reminders switch must remain ON after redo setup and relaunch")
+        let expectedDailyFirstWhen = formatExpectedWhen(fireAtMs: matchedDaily[0], nowDate: Date(), tz: tz)
+        waitUntilExists(
+            app.staticTexts["Reminders are on. Next: \(expectedDailyFirstWhen)"],
+            message: "Me after relaunch must show 'Reminders are on. Next: \(expectedDailyFirstWhen)' for daily Rybelsus"
+        )
+        let pendingAfterRelaunch = waitForPendingNotificationCount(
+            30,
+            message: "30 daily pill notifications must remain scheduled after relaunch"
+        )
+        _ = assertPendingBatchMatches(
+            pendingAfterRelaunch,
+            candidateExpectedBatches: [matchedDaily, expectedDailyFireTimesMs(nowDate: Date(), tz: tz, hour: 8, minute: 0, count: 30)],
+            expectedTitle: "Time to log your pill",
+            expectedBody: "Open the app to log it."
+        )
     }
 
     // MARK: - 10. Turn off reminders -> cancels pending notifications and restores Turn on reminders

@@ -6,14 +6,14 @@ import { wipeCloud } from './cloud';
 import { wipeInstall } from './counting';
 import { db } from './db';
 import { features } from './features';
-import { cancelAllReminders } from './reminders';
+import { runWithRemindersCleared } from './reminders';
 
 export async function wipeAllData(): Promise<void> {
-  if (features.hostServices) await wipeCloud();
-  // This phone's own notes go too, and with them the counts it has sent (counting.ts).
-  if (features.anonymousCounts || features.proInterest) await wipeInstall().catch(() => undefined);
-  await db.delete();
-  // Cancel local notifications after deleting the profile so nothing can reschedule before reload.
-  await cancelAllReminders().catch(() => undefined);
+  await runWithRemindersCleared(async () => {
+    if (features.hostServices) await wipeCloud();
+    // This phone's own notes go too, and with them the counts it has sent (counting.ts).
+    if (features.anonymousCounts || features.proInterest) await wipeInstall().catch(() => undefined);
+    await db.delete();
+  });
   location.reload();
 }

@@ -17,7 +17,58 @@ import { Chips, fromLocalInput, toLocalInput } from '../components/ui';
 import { WipeButton } from '../components/WipeButton';
 import { countingOn, countsAnswered, setupFinished } from '../counting';
 import { I18nProvider, LANGUAGE_NAMES, translator } from '../i18n';
+import { isValidReminderSchedule, syncReminders } from '../reminders';
 import { addsStartingDose, addsStartingWeight, brandIn, chineseRows, englishRows, fieldWeightKg, isChineseRowPicked, isRowPicked, needsBrandPick, needsBrandPickChinese, savedWeightText, setupStart } from '../setupChoice';
+
+export function canFinishMedicationStep(input: {
+  drugId: string | null;
+  needsBrand: boolean;
+  status: CourseStatus;
+  amount: string;
+  freqMode: 'weekly' | 'daily' | 'interval';
+  intervalDays: string;
+  schedule: Schedule;
+}): boolean {
+  const { drugId, needsBrand, status, amount, freqMode, intervalDays, schedule } = input;
+  if (!drugId) return true;
+  if (needsBrand) return false;
+  if (status !== 'stopped') {
+    if (freqMode === 'interval' ? !(Number(intervalDays) > 0) : !isValidReminderSchedule(schedule)) return false;
+  }
+  return status === 'not_started' || Number(amount) > 0;
+}
+
+/**
+ * Commits setup in a single IndexedDB transaction, preserving `phoneReminders` alongside the new
+ * regimen when redoing setup, then reschedules phone reminders from the saved profile.
+ */
+export async function saveOnboardingSetup(input: {
+  profile: Profile;
+  existing: Profile | null;
+  drugId: string | null;
+  status: CourseStatus;
+  amount: number;
+  doseUnit: DoseUnit;
+  lastDose: string;
+  startKg: number | null;
+}): Promise<void> {
+  const { profile: p, existing, drugId, status, amount, doseUnit, lastDose, startKg } = input;
+  await db.transaction('rw', db.profile, db.doses, db.weights, async () => {
+    const current = await db.profile.get('me');
+    const phoneReminders = current?.phoneReminders ?? existing?.phoneReminders;
+    await db.profile.put(phoneReminders !== undefined ? { ...p, phoneReminders } : p);
+    // 只存真实的上一次用药。"当前剂量用了几周"只在算曲线时用来补虚拟点，不写进记录（不会出现在医生报告里）。
+    // The most recent dose only starts the log. A log that already has a dose of this medication
+    // gets nothing added, so redoing setup does not add the same dose again (setupChoice.ts).
+    if (drugId && lastDose) {
+      const logged = (await db.doses.filter((d) => d.deletedAt === null && d.drugId === drugId).count()) > 0;
+      if (addsStartingDose(status, amount, logged)) await db.doses.add({ ...base('import', fromLocalInput(lastDose)), drugId, amount, unit: doseUnit, site: null });
+    }
+    // The weight is logged as a weigh-in the first time, and again only if it was changed.
+    if (addsStartingWeight(startKg, existing?.startWeightKg)) await db.weights.add({ ...base('import'), kg: startKg });
+  });
+  void syncReminders();
+}
 
 const SETUP_STATUSES = ['escalating', 'maintenance', 'not_started', 'stopped'] as const;
 // What this build asks (core/features.ts).
@@ -174,6 +225,8 @@ function Setup({ existing, onStartOver }: { existing: Profile | null; onStartOve
    */
   const finish = async (aiConsent: boolean | null, shareCounts: boolean | null) => {
     if (saving.current) return;
+    const nextSchedule = drugId ? schedule() : null;
+    if (drugId && status !== 'stopped' && !isValidReminderSchedule(nextSchedule)) return;
     saving.current = true;
     const startKg = fieldWeightKg(weight, existing?.startWeightKg, unit);
     const goalKg = safety.pregnancy || safety.eatingDisorder ? null : fieldWeightKg(goal, existing?.goalWeightKg, unit);
@@ -194,13 +247,13 @@ function Setup({ existing, onStartOver }: { existing: Profile | null; onStartOve
       proteinMode: existing?.proteinMode ?? 'auto',
       proteinManualG: existing?.proteinManualG ?? null,
       aiConsent,
-      regimen: drugId
+      regimen: drugId && nextSchedule
         ? {
             drugId,
             ...(brand ? { brand } : {}),
             doseAmount: Number(amount) || null,
             doseUnit,
-            schedule: schedule(),
+            schedule: nextSchedule,
             status,
             weeksOnDoseAtStart: Number(weeksOnDose) || null,
             stoppedAt: status === 'stopped' ? fromLocalInput(lastDose) : null,
@@ -215,17 +268,15 @@ function Setup({ existing, onStartOver }: { existing: Profile | null; onStartOve
     // from the records. A failure there must not stop setup; the answer then stays "not asked".
     if (features.anonymousCounts) await setupFinished(p.onboardedAt ?? Date.now(), shareCounts).catch(() => undefined);
     try {
-      await db.transaction('rw', db.profile, db.doses, db.weights, async () => {
-        await db.profile.put(p);
-        // 只存真实的上一次用药。"当前剂量用了几周"只在算曲线时用来补虚拟点，不写进记录（不会出现在医生报告里）。
-        // The most recent dose only starts the log. A log that already has a dose of this medication
-        // gets nothing added, so redoing setup does not add the same dose again (setupChoice.ts).
-        if (drugId && lastDose) {
-          const logged = (await db.doses.filter((d) => d.deletedAt === null && d.drugId === drugId).count()) > 0;
-          if (addsStartingDose(status, Number(amount), logged)) await db.doses.add({ ...base('import', fromLocalInput(lastDose)), drugId, amount: Number(amount), unit: doseUnit, site: null });
-        }
-        // The weight is logged as a weigh-in the first time, and again only if it was changed.
-        if (addsStartingWeight(startKg, existing?.startWeightKg)) await db.weights.add({ ...base('import'), kg: startKg });
+      await saveOnboardingSetup({
+        profile: p,
+        existing,
+        drugId,
+        status,
+        amount: Number(amount),
+        doseUnit,
+        lastDose,
+        startKg,
       });
     } catch (e) {
       // Nothing was saved: the last button can be tapped again.
@@ -455,7 +506,7 @@ function Setup({ existing, onStartOver }: { existing: Profile | null; onStartOve
   const stepId = stepIds[step];
   const onMedication = stepId === 'medication';
 
-  const canNext = !onMedication || !drugId || (!needsBrand && (status === 'not_started' || (Number(amount) > 0 && (status === 'stopped' || freqMode !== 'interval' || Number(intervalDays) > 0))));
+  const canNext = !onMedication || canFinishMedicationStep({ drugId, needsBrand, status, amount, freqMode, intervalDays, schedule: schedule() });
   /**
    * "Next". The dose typed on the medication step is saved with the medication and becomes the
    * first row of the log, so it gets the same typing check as a logged dose: a dose in mg above

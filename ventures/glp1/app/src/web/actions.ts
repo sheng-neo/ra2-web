@@ -130,6 +130,6 @@ export async function updateProfile(patch: Partial<Profile>): Promise<void> {
     patch.tz !== undefined ||
     patch.phoneReminders !== undefined
   ) {
-    void syncReminders({ cancelIfOff: patch.phoneReminders === false });
+    void syncReminders();
   }
 }
