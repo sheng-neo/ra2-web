@@ -299,6 +299,10 @@ export const en = {
   'me.backup.cloud': 'Your records are saved in your Claude account (only you can see them). Sign in to the same account on another phone to see them there. You can also export a copy at any time.',
   // Says where the records are kept and that there is no backup. It makes no promise about what leaves the phone.
   'me.backup.local': "Right now your records are kept in this phone's browser, with no backup. You could lose them if you change phones, clear the browser, or do not open the app for a long time. Please export a copy regularly.",
+  // The same notice in the native app, where there is no browser. iOS removes an app's records when the app is deleted.
+  'me.backup.localApp': 'Right now your records are kept in this app on this phone, with no backup. You could lose them if you change phones or delete the app. Please export a copy regularly.',
+  // Shown in the native app when a file could not be handed to the phone's share sheet.
+  'toast.exportFailed': 'The file could not be created. Please try again.',
   'me.backup.export': 'Export backup',
   'me.backup.csv': 'Export spreadsheet (CSV)',
   'me.backup.restore': 'Restore from backup',

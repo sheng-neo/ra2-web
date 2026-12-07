@@ -277,6 +277,8 @@ export const hans: Messages = {
   'me.backup.title': '备份和导出',
   'me.backup.cloud': '记录已保存在你的 Claude 账号里（只有你能看到），换手机登录同一个账号也能看到。也可以随时导出一份。',
   'me.backup.local': '现在数据只存在这台手机的浏览器里。换手机、清理浏览器、或者很久不打开，都可能丢。请定期导出。',
+  'me.backup.localApp': '现在数据只存在这台手机的这个应用里，没有备份。换手机或删除应用都会丢。请定期导出。',
+  'toast.exportFailed': '文件没有生成成功，请再试一次。',
   'me.backup.export': '导出备份',
   'me.backup.csv': '导出表格（CSV）',
   'me.backup.restore': '从备份恢复',
