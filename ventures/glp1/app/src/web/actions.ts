@@ -5,9 +5,10 @@ import { alertHits } from '../core/alert';
 import { drugById, type DoseUnit } from '../core/catalog';
 import type { Site } from '../core/schedule';
 import { storedHit, triageSymptom, triageText, type SymptomKind, type TriageContext, type TriageHit } from '../core/triage';
-import type { FoodLog, Profile, Source } from '../core/types';
+import type { CourseStatus, FoodLog, Profile, Regimen, Source } from '../core/types';
 import { storedKg } from '../core/units';
 import { base, db, requestPersist, restore, softDelete, type RecordTable } from './db';
+import { isActiveCourse } from './derive';
 import { features } from './features';
 import { msg, type MsgRef } from './i18n/translate';
 import { sync } from './reminders';
@@ -34,7 +35,7 @@ export async function addDose(p: Profile, d: { drugId: string; amount: number; u
   undoable('doses', row.id, msg(drug.route === 'oral' ? 'toast.dose.pill' : 'toast.dose.shot', { amount: d.amount, unit: d.unit }));
   // 记第一针时，"还没开始"自动切到"加量中"
   if (p.regimen && p.regimen.status === 'not_started') {
-    await db.profile.update('me', { regimen: { ...p.regimen, status: 'escalating' } });
+    await db.profile.update('me', { regimen: { ...p.regimen, status: 'escalating' }, phoneReminders: false });
   }
   void sync();
 }
@@ -125,4 +126,12 @@ export async function deleteRecord(table: RecordTable, id: string): Promise<void
 export async function updateProfile(patch: Partial<Profile>): Promise<void> {
   await db.profile.update('me', patch);
   if ('regimen' in patch || 'lang' in patch || 'tz' in patch || 'phoneReminders' in patch) void sync();
+}
+
+export function setCourseStatus(reg: Regimen, status: CourseStatus): Promise<void> {
+  const keepReminders = isActiveCourse(reg.status) && isActiveCourse(status);
+  return updateProfile({
+    regimen: { ...reg, status, stoppedAt: status === 'stopped' ? Date.now() : reg.stoppedAt ?? null },
+    ...(keepReminders ? {} : { phoneReminders: false }),
+  });
 }

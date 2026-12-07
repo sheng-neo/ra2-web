@@ -1,12 +1,12 @@
 // The iOS bridge injects the plugin at document start. A type-only import keeps
 // Capacitor's web HTTP implementation out of the offline launch build.
-import type { LocalNotificationsPlugin, ScheduleOptions } from '@capacitor/local-notifications';
-import { useSyncExternalStore } from 'react';
+import type { LocalNotificationsPlugin, PermissionStatus, ScheduleOptions } from '@capacitor/local-notifications';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import { drugById } from '../core/catalog';
 import { langOrDefault } from '../core/i18n';
 import { reminderHorizon, reminderText, reminderTimes } from '../core/reminders';
 import type { DoseEvent, Profile, Regimen } from '../core/types';
-import { db } from './db';
+import { db, deviceTz } from './db';
 import { isActiveCourse, isValidReminderSchedule } from './derive';
 
 export { isValidReminderSchedule } from './derive';
@@ -26,7 +26,7 @@ export function isPhoneRemindersAvailable(): boolean {
 }
 
 // Permission is the only information Me needs from the phone.
-type Permission = 'granted' | 'denied' | 'unknown';
+type Permission = PermissionStatus['display'] | 'unknown';
 let permission: Permission = 'unknown';
 const listeners = new Set<() => void>();
 
@@ -40,8 +40,25 @@ function subscribe(notify: () => void) {
   return () => listeners.delete(notify);
 }
 
-export function useReminderPermission() {
-  return useSyncExternalStore(subscribe, () => permission, () => permission);
+export function usePhoneReminderSwitch(saved: Profile['phoneReminders']) {
+  const display = useSyncExternalStore(subscribe, () => permission, () => permission);
+  const [action, setAction] = useState<'idle' | 'busy' | 'denied'>('idle');
+  useEffect(() => {
+    setAction((current) => current === 'denied' ? 'idle' : current);
+  }, [saved, display]);
+
+  const on = saved === true && display === 'granted';
+  const toggle = async () => {
+    setAction('busy');
+    try {
+      const result = await (on ? turnOff() : turnOn());
+      setAction(result === 'denied' ? 'denied' : 'idle');
+    } catch {
+      setAction('idle');
+    }
+  };
+  const denied = display === 'denied' && (saved === true || action === 'denied');
+  return { on, busy: action === 'busy', denied, toggle };
 }
 
 export function canRemind(reg: Regimen | null): reg is Regimen {
@@ -58,9 +75,9 @@ async function wanted(plugin: Plugin, profile: Profile | undefined, doses: DoseE
     return [];
   }
 
-  const granted = (await plugin.checkPermissions()).display === 'granted';
-  showPermission(granted ? 'granted' : 'denied');
-  if (!granted) return [];
+  const { display } = await plugin.checkPermissions();
+  showPermission(display);
+  if (display !== 'granted') return [];
 
   const reg = profile.regimen;
   let lastDose: number | null = null;
@@ -69,7 +86,7 @@ async function wanted(plugin: Plugin, profile: Profile | undefined, doses: DoseE
     if (lastDose === null || dose.occurredAt > lastDose) lastDose = dose.occurredAt;
   }
   const text = reminderText(drugById(reg.drugId).route, langOrDefault(profile));
-  return plannedTimes(reg, lastDose, Date.now(), profile.tz).map((at, i) => ({
+  return plannedTimes(reg, lastDose, Date.now(), deviceTz()).map((at, i) => ({
     id: i + 1, ...text, sound: 'default', schedule: { at: new Date(at) },
   }));
 }
@@ -95,12 +112,15 @@ export function sync(): Promise<void> {
 export async function turnOn() {
   const plugin = nativePlugin();
   if (!plugin) return;
-  if ((await plugin.requestPermissions()).display !== 'granted') {
+  const { display } = await plugin.requestPermissions();
+  if (display !== 'granted') {
+    await turnOff();
+    showPermission(display);
     return 'denied';
   }
-  await db.profile.update('me', { phoneReminders: true });
+  const enabled = await db.profile.where('id').equals('me').filter((p) => canRemind(p.regimen)).modify({ phoneReminders: true });
   await sync();
-  return 'on';
+  if (enabled) return 'on';
 }
 
 export async function turnOff() {

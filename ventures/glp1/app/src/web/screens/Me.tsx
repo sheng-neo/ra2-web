@@ -7,7 +7,7 @@ import { scheduleText } from '../../core/schedule';
 import { fmtClock, fmtWhen, zonedParts } from '../../core/tz';
 import type { CourseStatus, Profile } from '../../core/types';
 import { fmtWeight, unitLabel, weightUnitsFor } from '../../core/units';
-import { updateProfile } from '../actions';
+import { setCourseStatus, updateProfile } from '../actions';
 import { CountsCard } from '../components/Counts';
 import { ProCard } from '../components/ProCard';
 import { Card, Chips } from '../components/ui';
@@ -15,11 +15,11 @@ import { WipeButton } from '../components/WipeButton';
 import { countingOn } from '../counting';
 import { footNote, statusLabel } from '../content/labels';
 import { cloudState } from '../cloud';
-import { isValidReminderSchedule, type Derived } from '../derive';
+import { isActiveCourse, isValidReminderSchedule, type Derived } from '../derive';
 import { BackupError, buildBackup, buildCsv, download, importBackup } from '../exportData';
 import { features } from '../features';
 import { LANGUAGE_NAMES, msg, useT } from '../i18n';
-import { canRemind, isPhoneRemindersAvailable, plannedTimes, turnOff, turnOn, useReminderPermission } from '../reminders';
+import { canRemind, isPhoneRemindersAvailable, plannedTimes, usePhoneReminderSwitch } from '../reminders';
 import { setUi, toast } from '../store';
 
 export function Me({ profile, d, onRedoSetup }: { profile: Profile; d: Derived; onRedoSetup: () => void }) {
@@ -30,26 +30,16 @@ export function Me({ profile, d, onRedoSetup }: { profile: Profile; d: Derived; 
   const fileRef = useRef<HTMLInputElement>(null);
   const [manual, setManual] = useState(String(profile.proteinManualG ?? ''));
   const phoneAvailable = isPhoneRemindersAvailable();
-  const permission = useReminderPermission();
-  const [toggle, setToggle] = useState<'idle' | 'busy' | 'denied'>('idle');
+  const phone = usePhoneReminderSwitch(profile.phoneReminders);
+  const inactive = reg && !isActiveCourse(reg.status);
   const eligible = canRemind(reg);
-  const phoneOn = phoneAvailable && eligible && profile.phoneReminders === true && permission === 'granted';
+  const phoneOn = phoneAvailable && eligible && phone.on;
   const now = Date.now();
-  const nextPhoneAt = phoneOn && d.nextDue !== null ? plannedTimes(reg, d.lastDose?.occurredAt ?? null, now, profile.tz)[0] : undefined;
-
-  const togglePhoneReminders = async () => {
-    setToggle('busy');
-    try {
-      const result = await (phoneOn ? turnOff() : turnOn());
-      setToggle(result === 'denied' ? 'denied' : 'idle');
-    } catch {
-      setToggle('idle');
-    }
-  };
+  const nextPhoneAt = phoneOn && d.nextDue !== null ? plannedTimes(reg, d.lastDose?.occurredAt ?? null, now, d.tz)[0] : undefined;
 
   const setStatus = async (status: CourseStatus) => {
     if (!reg) return;
-    await updateProfile({ regimen: { ...reg, status, stoppedAt: status === 'stopped' ? Date.now() : reg.stoppedAt ?? null } });
+    await setCourseStatus(reg, status);
     toast(msg('toast.statusChanged', { status: statusLabel(status, lang) }));
   };
 
@@ -159,19 +149,19 @@ export function Me({ profile, d, onRedoSetup }: { profile: Profile; d: Derived; 
             <button
               type="button"
               className={phoneOn ? 'btn' : 'btn primary'}
-              disabled={!eligible || toggle === 'busy'}
-              onClick={togglePhoneReminders}
+              disabled={!eligible || phone.busy}
+              onClick={phone.toggle}
             >
               {t(phoneOn ? 'me.reminder.phone.off' : 'me.reminder.phone.on')}
             </button>
             {!eligible ? (
-              <p className="fine">{t('me.reminder.phone.setupFirst')}</p>
-            ) : !phoneOn && (toggle === 'denied' || (profile.phoneReminders && permission === 'denied')) ? (
+              <p className="fine">{t(inactive ? 'me.reminder.phone.notActive' : 'me.reminder.phone.setupFirst')}</p>
+            ) : phone.denied ? (
               <p className="warn">{t('me.reminder.phone.denied')}</p>
             ) : phoneOn ? (
               <p className="fine">
                 {nextPhoneAt !== undefined
-                  ? t('me.reminder.phone.next', { when: fmtWhen(nextPhoneAt, profile.tz, now, lang) })
+                  ? t('me.reminder.phone.next', { when: fmtWhen(nextPhoneAt, d.tz, now, lang) })
                   : t('me.reminder.phone.none')}
               </p>
             ) : null}

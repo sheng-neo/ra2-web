@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
-import { brandNumbers, brandOptionLabel, drugById, drugFormText, maxDoseLabelName, regimenBrand, regionLabel, searchCatalog, type BrandOption, type DoseUnit, type Region } from '../../core/catalog';
+import { brandNumbers, brandOptionLabel, drugById, drugFormText, maxDoseLabelName, regimenBrand, regionLabel, searchCatalog, type BrandOption, type DoseUnit, type Frequency, type Region } from '../../core/catalog';
 import { doseCheckApplies, doseExample, languageChoices, regionChoices, safetyQuestions, setupSteps, type SetupStep } from '../../core/features';
 import { DEFAULT_LANG, htmlLang, isChinese, profileLang, scriptFor, type Lang } from '../../core/i18n';
 import { NO_SAFETY_FLAGS, startRegion } from '../../core/profile';
@@ -17,21 +17,39 @@ import { Chips, fromLocalInput, toLocalInput } from '../components/ui';
 import { WipeButton } from '../components/WipeButton';
 import { countingOn, countsAnswered, setupFinished } from '../counting';
 import { I18nProvider, LANGUAGE_NAMES, translator } from '../i18n';
-import { MAX_INTERVAL_HOURS } from '../derive';
+import { isActiveCourse, isValidReminderSchedule, MAX_INTERVAL_HOURS } from '../derive';
 import { sync } from '../reminders';
 import { addsStartingDose, addsStartingWeight, brandIn, chineseRows, englishRows, fieldWeightKg, isChineseRowPicked, isRowPicked, needsBrandPick, needsBrandPickChinese, savedWeightText, setupStart } from '../setupChoice';
 
-export function setupSchedule(kind: Schedule['kind'], weekday: number, time: string, intervalDays: string): Schedule {
+function validSetupTime(time: string, fallback: string): string {
+  return isValidReminderSchedule({ kind: 'daily', time }) ? time.trim().padStart(5, '0') : fallback;
+}
+
+export function timeForMedication(frequency: Frequency, previous: string): string {
+  return frequency === 'daily' ? '08:00' : validSetupTime(previous, '21:00');
+}
+
+export function setupSchedule(kind: Schedule['kind'], weekday: number, time: string, intervalDays: string, status: CourseStatus): Schedule {
+  if (!isActiveCourse(status)) time = validSetupTime(time, kind === 'daily' ? '08:00' : '21:00');
   if (kind === 'weekly') return { kind, weekday, time };
   if (kind === 'daily') return { kind, time };
   const hours = Math.max(1, Number(intervalDays) || 7) * 24;
   return { kind, hours: Math.min(hours, MAX_INTERVAL_HOURS) };
 }
 
+export function medicationStepReady(status: CourseStatus, schedule: Schedule, amount: string, intervalDays: string, needsBrand: boolean): boolean {
+  if (needsBrand || (status !== 'not_started' && !(Number(amount) > 0))) return false;
+  if (status === 'not_started' || status === 'stopped') return true;
+  return (schedule.kind !== 'interval' || Number(intervalDays) > 0)
+    && (!isActiveCourse(status) || isValidReminderSchedule(schedule));
+}
+
 export async function saveOnboardingSetup(p: Profile, lastDose: string, existing: Profile | null) {
   await db.transaction('rw', db.profile, db.doses, db.weights, async () => {
     const current = await db.profile.get('me');
-    await db.profile.put({ ...p, phoneReminders: current?.phoneReminders });
+    const phoneReminders = isActiveCourse(p.regimen?.status) && isActiveCourse(current?.regimen?.status)
+      && current?.phoneReminders === true;
+    await db.profile.put({ ...p, phoneReminders });
     // Only the first dose of a medication starts its log, even when setup is redone.
     const reg = p.regimen;
     if (reg && lastDose) {
@@ -86,8 +104,7 @@ function Setup({ existing, onStartOver }: { existing: Profile | null; onStartOve
   const setAmount = (next: string) => (setAmountText(next), setOverMax(false));
   const setDoseUnit = (next: DoseUnit) => (setDoseUnitValue(next), setOverMax(false));
   const [weekday, setWeekday] = useState(start.weekday ?? new Date().getDay());
-  const [time, setTime] = useState(start.time);
-  const hasChosenTime = useRef(saved?.schedule?.kind === 'daily' || saved?.schedule?.kind === 'weekly');
+  const [time, setTime] = useState(() => validSetupTime(start.time, ''));
   const [intervalDays, setIntervalDays] = useState(start.intervalDays);
   const [freqMode, setFreqMode] = useState<'weekly' | 'daily' | 'interval'>(start.freqMode);
   // For a medication saved as stopped this field is the day it was stopped, so it starts from the saved day.
@@ -177,12 +194,13 @@ function Setup({ existing, onStartOver }: { existing: Profile | null; onStartOve
     // Another medication: it starts from its own usual rhythm, and a dose typed or saved for
     // the old one is not carried over.
     setDrugId(o.drugId);
-    hasChosenTime.current = false;
     setAmount('');
     setWeeksOnDose('');
-    setFreqMode(o.entry.frequency === 'daily' ? 'daily' : 'weekly');
-    if (o.entry.frequency === 'daily') setTime('08:00');
+    setFreqMode(o.entry.frequency);
+    setTime(timeForMedication(o.entry.frequency, time));
   };
+
+  const schedule = setupSchedule(freqMode, weekday, time, intervalDays, status);
 
   // Height is stored in centimetres whatever the input was.
   const heightUnit = heightUnitFor(lang, unit);
@@ -226,7 +244,7 @@ function Setup({ existing, onStartOver }: { existing: Profile | null; onStartOve
             ...(brand ? { brand } : {}),
             doseAmount: Number(amount) || null,
             doseUnit,
-            schedule: setupSchedule(freqMode, weekday, status === 'stopped' && !hasChosenTime.current ? '' : time, intervalDays),
+            schedule,
             status,
             weeksOnDoseAtStart: Number(weeksOnDose) || null,
             stoppedAt: status === 'stopped' ? fromLocalInput(lastDose) : null,
@@ -352,10 +370,7 @@ function Setup({ existing, onStartOver }: { existing: Profile | null; onStartOve
               {freqMode !== 'interval' && (
                 <label>
                   {t('onb.freq.time')}
-                  <input type="time" value={time} onChange={(e) => {
-                    hasChosenTime.current = true;
-                    setTime(e.target.value);
-                  }} />
+                  <input type="time" value={time} onChange={(e) => setTime(e.target.value)} />
                 </label>
               )}
             </>
@@ -473,7 +488,7 @@ function Setup({ existing, onStartOver }: { existing: Profile | null; onStartOve
   const stepId = stepIds[step];
   const onMedication = stepId === 'medication';
 
-  const canNext = !onMedication || !drugId || (!needsBrand && (status === 'not_started' || (Number(amount) > 0 && (status === 'stopped' || freqMode !== 'interval' || Number(intervalDays) > 0))));
+  const canNext = !onMedication || !drugId || medicationStepReady(status, schedule, amount, intervalDays, needsBrand);
   /**
    * "Next". The dose typed on the medication step is saved with the medication and becomes the
    * first row of the log, so it gets the same typing check as a logged dose: a dose in mg above

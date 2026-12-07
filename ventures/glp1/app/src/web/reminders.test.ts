@@ -1,6 +1,8 @@
 import 'fake-indexeddb/auto';
 import type { LocalNotificationSchema, LocalNotificationsPlugin, ScheduleOptions } from '@capacitor/local-notifications';
 import { createElement } from 'react';
+import { createRoot } from 'react-dom/client';
+import { flushSync } from 'react-dom';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { drugById } from '../core/catalog';
@@ -10,14 +12,16 @@ import { reminderHorizon, reminderText, reminderTimes } from '../core/reminders'
 import type { Schedule } from '../core/schedule';
 import { fmtWhen, HOUR } from '../core/tz';
 import type { Profile, Regimen } from '../core/types';
-import { addDose, deleteRecord, updateProfile } from './actions';
-import { base, db } from './db';
+import { addDose, deleteRecord, setCourseStatus, updateProfile } from './actions';
+import * as database from './db';
+import { base, db, deviceTz } from './db';
 import { derive } from './derive';
 import { buildBackup, importBackup } from './exportData';
 import { I18nProvider, translate } from './i18n';
-import { cancelAllReminders, isValidReminderSchedule, startReminders, sync, turnOff, turnOn } from './reminders';
+import { cancelAllReminders, isValidReminderSchedule, startReminders, sync, turnOff, turnOn, usePhoneReminderSwitch } from './reminders';
 import { Me } from './screens/Me';
-import { saveOnboardingSetup, setupSchedule } from './screens/Onboarding';
+import { medicationStepReady, saveOnboardingSetup, setupSchedule, timeForMedication } from './screens/Onboarding';
+import { setupStart } from './setupChoice';
 import { useUi } from './store';
 import { wipeAllData } from './wipe';
 
@@ -58,6 +62,7 @@ let phone: Phone;
 beforeEach(async () => {
   phone = new Phone();
   vi.stubGlobal('window', { Capacitor: { isNativePlatform: () => true, Plugins: { LocalNotifications: phone } } });
+  vi.spyOn(database, 'deviceTz').mockReturnValue(tz);
   vi.spyOn(Date, 'now').mockReturnValue(now);
   await db.open();
   await Promise.all(db.tables.map((table) => table.clear()));
@@ -70,7 +75,7 @@ afterEach(() => {
 function batch(p: Profile, lastDose: number | null = null, at = now) {
   const { schedule, drugId } = p.regimen!;
   const text = reminderText(drugById(drugId).route, langOrDefault(p));
-  return reminderTimes(schedule, lastDose, at, p.tz, reminderHorizon(schedule)).map((ms, i) => ({
+  return reminderTimes(schedule, lastDose, at, deviceTz(), reminderHorizon(schedule)).map((ms, i) => ({
     id: i + 1, ...text, sound: 'default', schedule: { at: new Date(ms) },
   }));
 }
@@ -78,7 +83,7 @@ function batch(p: Profile, lastDose: number | null = null, at = now) {
 async function me() {
   const p = (await db.profile.get('me'))!;
   const rec = { doses: await db.doses.toArray(), foods: [], weights: [], workouts: [], symptoms: [] };
-  const d = derive(p, rec, Date.now(), p.tz);
+  const d = derive(p, rec, Date.now(), deviceTz());
   return renderToStaticMarkup(createElement(I18nProvider, {
     lang: langOrDefault(p), children: createElement(Me, { profile: p, d, onRedoSetup: () => {} }),
   }));
@@ -211,16 +216,74 @@ it('uses the clock after the permission prompt closes across 21:00', async () =>
   expect(await me()).toContain(translate('en', 'me.reminder.phone.next', { when: fmtWhen(next, tz, later, 'en') }));
 });
 
-it('keeps the switch off when the person declines the prompt', async () => {
+it('keeps a course stopped in Me off when an earlier permission request finishes', async () => {
   await db.profile.put({ ...profile(), phoneReminders: false });
+  const allow = gate();
+  phone.requestPermissions.mockImplementationOnce(async () => {
+    await allow.waiting;
+    return { display: 'granted' };
+  });
+  const enabling = turnOn();
+  await setCourseStatus(regimen, 'stopped');
+  allow.release();
+  await enabling;
+  expect((await db.profile.get('me'))?.phoneReminders).toBe(false);
+  expect(phone.schedule).not.toHaveBeenCalled();
+});
+
+it('saves an enabled switch as off and removes pending reminders after a refusal', async () => {
+  await db.profile.put(profile());
+  await sync();
+  expect(phone.pending).toHaveLength(30);
   phone.display = 'denied';
   expect(await turnOn()).toBe('denied');
   expect((await db.profile.get('me'))?.phoneReminders).toBe(false);
-  expect(phone.calls).toEqual(['request']);
+  expect(phone.pending).toEqual([]);
+  expect(await me()).not.toContain(translate('en', 'me.reminder.phone.denied'));
+});
+
+it('shows the saved-on denial only while the phone reports denied', async () => {
+  await db.profile.put(profile());
+  phone.display = 'denied';
+  await sync();
+  const warning = translate('en', 'me.reminder.phone.denied');
+  expect(await me()).toContain(warning);
+  phone.display = 'prompt';
+  await sync();
+  expect(await me()).not.toContain(warning);
+  expect(phone.pending).toEqual([]);
+  expect(phone.requestPermissions).not.toHaveBeenCalled();
+});
+
+it('clears the refusal when restoring an off backup, even when the saved switch was already off', async () => {
+  await db.profile.put({ ...profile(), phoneReminders: false });
+  const backup = JSON.stringify(await buildBackup());
+  phone.display = 'denied';
+  // Mount the same switch hook as Me. It renders no DOM nodes and stays mounted through restore.
+  const ownerDocument = Object.assign(new EventTarget(), { defaultView: { HTMLIFrameElement: class {} } });
+  const host = Object.assign(new EventTarget(), { nodeType: 11, ownerDocument });
+  const root = createRoot(host as unknown as DocumentFragment);
+  let phoneSwitch!: ReturnType<typeof usePhoneReminderSwitch>;
+  function ReadSwitch({ saved }: { saved?: boolean }) {
+    phoneSwitch = usePhoneReminderSwitch(saved);
+    return null;
+  }
+  try {
+    flushSync(() => root.render(createElement(ReadSwitch, { saved: false })));
+    await phoneSwitch.toggle();
+    await vi.waitFor(() => expect(phoneSwitch.denied).toBe(true));
+    await importBackup(backup);
+    const restored = await db.profile.get('me');
+    flushSync(() => root.render(createElement(ReadSwitch, { saved: restored?.phoneReminders })));
+    expect(phoneSwitch.denied).toBe(false);
+    expect(phone.pending).toEqual([]);
+  } finally {
+    root.unmount();
+  }
 });
 
 it.each(['stopped', 'not_started', 'paused', 'no medication', 'empty daily time'] as const)(
-  'disables the switch, renders setupFirst and cancels for %s', async (reason) => {
+  'disables the switch, explains why, and cancels for %s', async (reason) => {
     const p = profile();
     if (reason === 'no medication') p.regimen = null;
     else if (reason === 'empty daily time') p.regimen!.schedule = { kind: 'daily', time: '' };
@@ -232,7 +295,9 @@ it.each(['stopped', 'not_started', 'paused', 'no medication', 'empty daily time'
     expect(phone.calls).toEqual(['cancel']);
     expect(phone.pending).toEqual([]);
     const html = await me();
-    expect(html).toContain(translate('en', 'me.reminder.phone.setupFirst'));
+    const missingSetup = reason === 'no medication' || reason === 'empty daily time';
+    expect(html).toContain(translate('en', missingSetup ? 'me.reminder.phone.setupFirst' : 'me.reminder.phone.notActive'));
+    expect(html).not.toContain(translate('en', missingSetup ? 'me.reminder.phone.notActive' : 'me.reminder.phone.setupFirst'));
     expect(html).toMatch(/<button[^>]*disabled[^>]*>Turn on reminders<\/button>/);
   },
 );
@@ -297,9 +362,28 @@ it('restores an enabled backup on another phone without requesting permission', 
   expect(phone.pending).toEqual([]);
   expect((await db.profile.get('me'))?.phoneReminders).toBe(true);
   const html = await me();
-  expect(html).toContain(translate('en', 'me.reminder.phone.denied'));
+  expect(html).not.toContain(translate('en', 'me.reminder.phone.denied'));
   expect(html).toContain(translate('en', 'me.reminder.phone.on'));
   expect(html).not.toContain(translate('en', 'me.reminder.phone.off'));
+  phone.display = 'granted';
+  expect(await turnOn()).toBe('on');
+  expect(phone.requestPermissions).toHaveBeenCalledOnce();
+  expect(phone.pending).toEqual(batch(p));
+});
+
+it('schedules a restored daily time in the device zone and shows the first pending time on Me', async () => {
+  vi.mocked(deviceTz).mockReturnValue('America/Los_Angeles');
+  const p = profile(); // New York backup with a 21:00 daily schedule
+  await db.profile.put(p);
+  const backup = JSON.stringify(await buildBackup());
+  await db.profile.clear();
+  await importBackup(backup);
+
+  const first = phone.pending[0].schedule!.at!.getTime();
+  expect(first).toBe(Date.parse('2026-12-02T21:00:00-08:00'));
+  const today = derive(p, { doses: [], foods: [], weights: [], workouts: [], symptoms: [] }, now, deviceTz());
+  expect(today.nextDue).toBe(first);
+  expect(await me()).toContain(translate('en', 'me.reminder.phone.next', { when: fmtWhen(first, deviceTz(), now, 'en') }));
 });
 
 it.each(['', '25:00'])('round-trips a legacy dose time "%s" with its records', async (time) => {
@@ -327,13 +411,21 @@ function undoToast() {
   undo!();
 }
 
+it('keeps reminders off when a first dose starts a course from an older enabled backup', async () => {
+  const p = profile({ ...regimen, status: 'not_started' });
+  await db.profile.put(p);
+  await addDose(p, { drugId: regimen.drugId, amount: 2.5, unit: 'mg', site: null, occurredAt: now, source: 'quick' });
+  await vi.waitFor(() => expect(phone.cancelAll).toHaveBeenCalledOnce());
+  expect(await db.profile.get('me')).toMatchObject({ regimen: { status: 'escalating' }, phoneReminders: false });
+  expect(phone.schedule).not.toHaveBeenCalled();
+});
+
 it('syncs the dose log, its undo, deletion and restoration through the action functions', async () => {
-  const p = profile({ ...regimen, status: 'not_started', schedule: { kind: 'interval', hours: 48 } });
+  const p = profile({ ...regimen, schedule: { kind: 'interval', hours: 48 } });
   await db.profile.put(p);
   const dose = { drugId: regimen.drugId, amount: 2.5, unit: 'mg' as const, site: null, occurredAt: now - HOUR, source: 'quick' as const };
   await addDose(p, dose);
   await vi.waitFor(() => expect(phone.pending).toEqual(batch(p, dose.occurredAt)));
-  expect((await db.profile.get('me'))!.regimen!.status).toBe('escalating');
   undoToast();
   await vi.waitFor(() => expect(phone.pending).toEqual([]));
   const active = (await db.profile.get('me'))!;
@@ -347,7 +439,7 @@ it('syncs the dose log, its undo, deletion and restoration through the action fu
   expect(phone.cancelAll).toHaveBeenCalledTimes(5);
 });
 
-it('syncs after changes to the medication, time, language and course status', async () => {
+it('syncs after changes to the medication, time and language', async () => {
   const p = profile();
   await db.profile.put(p);
   await sync();
@@ -360,9 +452,7 @@ it('syncs after changes to the medication, time, language and course status', as
     await updateProfile(patch);
     await vi.waitFor(() => expect(phone.pending).toEqual(batch(p)));
   }
-  await updateProfile({ regimen: { ...regimen, status: 'stopped' } });
-  await vi.waitFor(() => expect(phone.pending).toEqual([]));
-  expect(phone.cancelAll).toHaveBeenCalledTimes(5);
+  expect(phone.cancelAll).toHaveBeenCalledTimes(4);
 });
 
 it('redo setup puts the saved switch and the new regimen together and syncs the committed dose', async () => {
@@ -381,13 +471,13 @@ it('redo setup puts the saved switch and the new regimen together and syncs the 
 });
 
 it('preserves the baseline interval field floor and caps oversized input before deriving the next dose', async () => {
-  expect(setupSchedule('interval', 0, '', '0.5')).toEqual({ kind: 'interval', hours: 24 });
+  expect(setupSchedule('interval', 0, '', '0.5', 'maintenance')).toEqual({ kind: 'interval', hours: 24 });
   for (const days of ['1000000000', '1e309']) {
-    const schedule = setupSchedule('interval', 0, '', days);
+    const schedule = setupSchedule('interval', 0, '', days, 'maintenance');
     expect(schedule).toEqual({ kind: 'interval', hours: 24 * 366 });
     expect(isValidReminderSchedule(schedule)).toBe(true);
   }
-  const p = profile({ ...regimen, schedule: setupSchedule('interval', 0, '', '1e309') });
+  const p = profile({ ...regimen, schedule: setupSchedule('interval', 0, '', '1e309', 'maintenance') });
   await db.profile.put(p);
   await saveOnboardingSetup(p, '2026-12-02T08:00', p);
   const [dose] = await db.doses.toArray();
@@ -395,15 +485,62 @@ it('preserves the baseline interval field floor and caps oversized input before 
   expect(d.nextDue).toBe(dose.occurredAt + 366 * 24 * HOUR);
 });
 
-it('keeps a cleared clock time when saving a stopped course over an enabled regimen', async () => {
+it('saves a default time in stopped setup and can turn on reminders after resuming in Me', async () => {
+  const start = setupStart(null);
+  const schedule = setupSchedule('weekly', 3, timeForMedication('weekly', start.time), start.intervalDays, 'stopped');
+  await saveOnboardingSetup(profile({ ...regimen, status: 'stopped', schedule }), '', null);
+  const stopped = (await db.profile.get('me'))!;
+  expect(stopped.regimen?.schedule).toEqual({ kind: 'weekly', weekday: 3, time: '21:00' });
+  expect(stopped.phoneReminders).toBe(false);
+  expect(phone.pending).toEqual([]);
+
+  await setCourseStatus(stopped.regimen!, 'maintenance');
+  expect(await turnOn()).toBe('on');
+  expect(phone.pending).toEqual(batch(stopped));
+  expect(phone.pending).toHaveLength(12);
+});
+
+it('restores a default when picking a weekly medication in redo setup and blocks Next if the time is cleared', () => {
+  const start = setupStart({ ...regimen, schedule: { kind: 'daily', time: '' } });
+  const ready = (time: string) => medicationStepReady('maintenance', setupSchedule('weekly', 1, time, '7', 'maintenance'), '0.25', '7', false);
+  const time = timeForMedication('weekly', start.time);
+  expect(time).toBe('21:00');
+  expect(ready(time)).toBe(true);
+  expect(ready('')).toBe(false);
+  expect(timeForMedication('weekly', '7:15')).toBe('07:15');
+  expect(timeForMedication('daily', '')).toBe('08:00');
+});
+
+it.each(['stopped', 'paused', 'not_started'] as const)('redo setup saves %s with a default clock and reminders off in one write', async (status) => {
   const old = profile();
   await db.profile.put(old);
-  const schedule = setupSchedule('daily', 0, '', '7');
-  await saveOnboardingSetup(profile({ ...regimen, status: 'stopped', schedule }), '', old);
-  const saved = await db.profile.get('me');
-  expect(saved?.regimen?.schedule).toEqual({ kind: 'daily', time: '' });
-  expect(saved?.phoneReminders).toBe(true);
-  expect(phone.calls).toEqual(['cancel']);
+  await sync();
+  const put = vi.spyOn(db.profile, 'put');
+  const schedule = setupSchedule('daily', 0, '', '7', status);
+  await saveOnboardingSetup(profile({ ...regimen, status, schedule }), '', old);
+  expect(put).toHaveBeenCalledOnce();
+  expect(put.mock.calls[0][0]).toMatchObject({ phoneReminders: false, regimen: { status, schedule: { kind: 'daily', time: '08:00' } } });
+  expect(phone.pending).toEqual([]);
+});
+
+it.each(['stopped', 'paused'] as const)('saves the switch off with %s in Me and resumes only on an explicit tap', async (status) => {
+  await db.profile.put(profile());
+  await sync();
+  expect(phone.pending).toHaveLength(30);
+  const update = vi.spyOn(db.profile, 'update');
+  await setCourseStatus(regimen, status);
+  expect(update).toHaveBeenCalledOnce();
+  expect(update).toHaveBeenCalledWith('me', expect.objectContaining({ regimen: expect.objectContaining({ status }), phoneReminders: false }));
+  await vi.waitFor(() => expect(phone.pending).toEqual([]));
+  const stopped = (await db.profile.get('me'))!;
+  expect(stopped.phoneReminders).toBe(false);
+  await setCourseStatus(stopped.regimen!, 'maintenance');
+  await vi.waitFor(() => expect(phone.cancelAll).toHaveBeenCalledTimes(3));
+  expect((await db.profile.get('me'))?.phoneReminders).toBe(false);
+  expect(phone.pending).toEqual([]);
+  expect(phone.schedule).toHaveBeenCalledOnce();
+  expect(await turnOn()).toBe('on');
+  expect(phone.pending).toHaveLength(30);
 });
 
 it('syncs at boot and on foreground events, never prompting', async () => {
