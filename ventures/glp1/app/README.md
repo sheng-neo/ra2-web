@@ -206,7 +206,7 @@ pnpm native:sync
 # 2. 为 iOS 模拟器构建 App.app（输出在已忽略的 ios/DerivedData/ 下）
 pnpm native:ios
 
-# 3. 在 iPhone 17 模拟器上跑 XCUITest 自动界面测试（共 11 条，截图导出到已忽略的 ios/test-shots/）
+# 3. 在 iPhone 17 模拟器上跑 XCUITest 自动界面测试（共 12 条，截图导出到已忽略的 ios/test-shots/）
 pnpm native:test
 ```
 

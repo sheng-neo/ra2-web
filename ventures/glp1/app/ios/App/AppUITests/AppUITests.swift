@@ -1500,6 +1500,65 @@ final class AppUITests: XCTestCase {
         )
 
         captureScreenshot("10-reminders-off")
+
+        // Round 6 behaviour: finishing setup with Stopped keeps a valid default schedule (21:00) so
+        // resuming the course from Me enables both calendar and phone reminders instead of setupFirst.
+        launchFresh(probeNotifications: true)
+        tapWhenReady(app.buttons["United States"], message: "United States region button should appear on setup step 1")
+        tapWhenReady(app.buttons["lb"], message: "lb weight unit button should be selectable on setup step 1")
+        tapWhenReady(app.buttons["Next"], message: "Next button should appear on setup step 1")
+        waitUntilExists(app.staticTexts["Which medication do you take?"], message: "Setup step 2 (medication) should open")
+        tapWhenReady(
+            app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Zepbound")).firstMatch,
+            message: "Zepbound medication option should be selectable"
+        )
+        tapWhenReady(app.buttons["Stopped"], message: "Stopped course status chip should be selectable during setup")
+        let stoppedDoseField = app.textFields["Dose"]
+        tapWhenReady(stoppedDoseField, message: "Dose input field should appear after selecting Zepbound")
+        stoppedDoseField.typeText("2.5")
+        dismissKeyboardIfPresent()
+        let stoppedNextOnMed = app.buttons["Next"]
+        waitUntilEnabled(stoppedNextOnMed, message: "Next button should be enabled for Stopped Zepbound with a dose")
+        tapWhenReady(stoppedNextOnMed, message: "Next button on medication step should be tappable")
+        waitUntilExists(app.staticTexts["Your weight"], message: "Setup step 3 (weight) should open")
+        tapWhenReady(app.buttons["Next"], message: "Next button on weight step should be tappable")
+        waitUntilExists(app.staticTexts["A few safety questions"], message: "Setup step 4 (safety) should open")
+        tapWhenReady(app.buttons["Next"], message: "Next button on safety step should be tappable")
+        waitUntilExists(app.staticTexts["Three quick questions"], message: "Setup step 5 (three quick questions) should open")
+        tapWhenReady(app.buttons["Start"], message: "Start button on final setup step should be tappable")
+        waitUntilExists(app.staticTexts["Today's log"], message: "Today screen should load after finishing Stopped setup")
+
+        openMePhoneRemindersSection()
+        let notActiveText = app.staticTexts[
+            "Reminders are for the time you are taking your medication. You can turn them on once you are taking it again."
+        ]
+        let setupFirstText = app.staticTexts["Set your medication and its time first."]
+        let calendarButton = app.buttons["Add to phone calendar"]
+        waitUntilExists(
+            staticTextContaining("9:00 PM"),
+            message: "Stopped weekly setup should preserve default 9:00 PM schedule on Me"
+        )
+        waitUntilExists(
+            notActiveText,
+            message: "Stopped course should show the inactive-course reminder message"
+        )
+        XCTAssertFalse(setupFirstText.exists, "Stopped course with valid default time must not show setupFirst")
+        XCTAssertFalse(turnOnButton.isEnabled, "Reminders switch must be disabled while course is Stopped")
+        XCTAssertFalse(calendarButton.isEnabled, "Calendar button should be disabled while course is Stopped")
+        waitForPendingNotificationsEmpty(message: "Stopped course setup should leave 0 pending notifications")
+
+        let webView = app.webViews.firstMatch
+        let resumeChip = app.buttons["Increasing dose"]
+        if webView.exists && !resumeChip.isHittable {
+            scrollUpUntilHittable(resumeChip, in: webView, maxSwipes: 6)
+        }
+        tapWhenReady(resumeChip, message: "Increasing dose chip should be tappable on Me to resume course")
+        waitUntilEnabled(turnOnButton, message: "Resuming from Stopped setup should enable Turn on reminders")
+        waitUntilEnabled(calendarButton, message: "Resuming from Stopped setup should enable Add to phone calendar")
+        waitUntilNotExists(notActiveText, message: "Inactive-course reminder message should disappear after resuming")
+        XCTAssertTrue(staticTextContaining("9:00 PM").exists, "Default 9:00 PM schedule should remain after resuming")
+        XCTAssertFalse(setupFirstText.exists, "setupFirst must not appear after resuming from Stopped setup")
+        waitForPendingNotificationsEmpty(message: "Resuming from Stopped setup must keep reminders off (0 pending)")
     }
 
     // MARK: - 11. System permission prompt -> Don't Allow -> shows denied text, switch stays off, 0 pending
@@ -1553,5 +1612,196 @@ final class AppUITests: XCTestCase {
             scrollUntilHittable(deniedText, in: webView, maxSwipes: 3)
         }
         captureScreenshot("11-reminders-denied")
+
+        // Round 6 behaviour: turnOn() saves phoneReminders=false on deny, so the denied notice
+        // is shown for that attempt rather than sticking permanently after leaving Me, and tapping
+        // Turn on reminders again while denied shows the notice again with 0 pending.
+        tapWhenReady(app.buttons["Today"], message: "Today tab should be tappable after deny")
+        waitUntilExists(app.staticTexts["Today's log"], message: "Today screen should open")
+        openMePhoneRemindersSection()
+        waitUntilNotExists(
+            deniedText,
+            timeout: 5,
+            message: "Denied notice should not remain permanently stuck after leaving and returning to Me"
+        )
+        XCTAssertTrue(turnOnButton.exists && turnOnButton.isEnabled, "Switch should remain off and enabled on Me")
+        XCTAssertFalse(app.buttons["Turn off reminders"].exists, "Switch must stay off after returning to Me")
+        waitForPendingNotificationsEmpty(message: "Pending notifications must remain 0 after returning to Me")
+
+        tapWhenReady(turnOnButton, message: "Tapping Turn on reminders again while denied should be allowed")
+        waitUntilExists(
+            deniedText,
+            message: "Tapping Turn on reminders again while denied should display the denied guidance text"
+        )
+        XCTAssertTrue(turnOnButton.exists && turnOnButton.isEnabled, "Switch should stay off after second denied attempt")
+        XCTAssertFalse(app.buttons["Turn off reminders"].exists, "Switch must not turn on after second denied attempt")
+        waitForPendingNotificationsEmpty(message: "Second denied attempt must still leave 0 pending notifications")
+    }
+
+    // MARK: - 12. Stop course from Me with reminders on -> disabled + notActive + 0 pending -> resume stays off until turned on again
+
+    func test12_phoneRemindersStopCourseDisablesAndResumeStaysOff() {
+        launchFresh(probeNotifications: true)
+        let tz = webViewTimeZone()
+        let weeklyTime = pickSafeDoseTime(tz: tz, minOffsetHours: 4, avoidingHours: [21])
+        completeSetupUSZepbound(doseTime: weeklyTime)
+        openMePhoneRemindersSection()
+
+        let turnOnButton = app.buttons["Turn on reminders"]
+        let turnOffButton = app.buttons["Turn off reminders"]
+        let notActiveText = app.staticTexts[
+            "Reminders are for the time you are taking your medication. You can turn them on once you are taking it again."
+        ]
+        let setupFirstText = app.staticTexts["Set your medication and its time first."]
+        let webView = app.webViews.firstMatch
+
+        tapWhenReady(turnOnButton, message: "Turn on reminders button should be tappable")
+
+        let permissionAlert = springboardAlert()
+        waitUntil(
+            timeout: 15,
+            message: "Expected either the system permission alert or Reminders to turn on"
+        ) {
+            permissionAlert.exists || turnOffButton.exists
+        }
+        if permissionAlert.exists {
+            tapSpringboardAlertButton(permissionAlert, allow: true)
+        }
+
+        waitUntilExists(turnOffButton, message: "Turn off reminders button should appear when reminders are on")
+        waitUntilExists(
+            staticTextContaining("Reminders are on. Next: "),
+            message: "Next reminder text should appear before stopping the course"
+        )
+        let pendingBeforeStop = waitForPendingNotificationBatch(
+            expectedFullCount: 12,
+            expectedTitle: "Time to log your shot",
+            message: "Should have pending weekly notifications before stopping the course"
+        )
+        XCTAssertFalse(pendingBeforeStop.isEmpty, "Should have pending notifications before stopping the course")
+
+        // Switching between active course statuses (Increasing dose -> Maintenance dose) keeps reminders on.
+        let maintenanceChip = app.buttons["Maintenance dose"]
+        if webView.exists && !maintenanceChip.isHittable {
+            scrollUpUntilHittable(maintenanceChip, in: webView, maxSwipes: 6)
+        }
+        tapWhenReady(maintenanceChip, message: "Maintenance dose chip should be tappable on Me")
+        waitUntilExists(turnOffButton, message: "Switching between active course statuses must keep reminders on")
+        let pendingOnMaintenance = waitForPendingNotificationBatch(
+            expectedFullCount: 12,
+            expectedTitle: "Time to log your shot",
+            message: "Switching to Maintenance dose must keep pending notifications scheduled"
+        )
+        XCTAssertFalse(pendingOnMaintenance.isEmpty, "Pending notifications should remain scheduled on Maintenance dose")
+
+        // Stop the course from Me -> switch is disabled, notActive text is shown, pending is 0.
+        let stoppedChip = app.buttons["Stopped"]
+        if webView.exists && !stoppedChip.isHittable {
+            scrollUpUntilHittable(stoppedChip, in: webView, maxSwipes: 6)
+        }
+        tapWhenReady(stoppedChip, message: "Stopped chip should be tappable on Me")
+
+        waitUntilExists(
+            notActiveText,
+            message: "Stopping the course from Me must show the inactive-course reminder message"
+        )
+        waitUntilExists(
+            turnOnButton,
+            message: "Stopping the course must switch the button back to disabled 'Turn on reminders'"
+        )
+        XCTAssertFalse(turnOnButton.isEnabled, "Reminders switch must be disabled while the course is Stopped")
+        XCTAssertFalse(turnOffButton.exists, "Turn off reminders button must disappear while the course is Stopped")
+        XCTAssertFalse(
+            staticTextContaining("Reminders are on.").exists,
+            "Active reminder status text must disappear while the course is Stopped"
+        )
+        XCTAssertFalse(
+            setupFirstText.exists,
+            "Stopped course with valid medication and time must show notActive instead of setupFirst"
+        )
+        waitForPendingNotificationsEmpty(
+            message: "Stopping the course from Me must cancel all pending notifications (0 remaining)"
+        )
+
+        if webView.exists && !notActiveText.isHittable {
+            scrollUntilHittable(notActiveText, in: webView, maxSwipes: 6)
+        }
+        captureScreenshot("12-reminders-stopped")
+
+        // Resume the course from Me -> switch re-enables, reminders stay OFF and pending stays 0.
+        let increasingChip = app.buttons["Increasing dose"]
+        if webView.exists && !increasingChip.isHittable {
+            scrollUpUntilHittable(increasingChip, in: webView, maxSwipes: 6)
+        }
+        tapWhenReady(increasingChip, message: "Increasing dose chip should be tappable on Me to resume course")
+
+        waitUntilEnabled(
+            turnOnButton,
+            message: "Resuming the course should re-enable the 'Turn on reminders' switch"
+        )
+        waitUntilNotExists(
+            notActiveText,
+            message: "Inactive-course reminder message should disappear once the course is resumed"
+        )
+        XCTAssertFalse(turnOffButton.exists, "Reminders must stay OFF after resuming the course")
+        XCTAssertFalse(
+            staticTextContaining("Reminders are on.").exists,
+            "Active reminder status must not reappear automatically after resuming the course"
+        )
+        waitForPendingNotificationsEmpty(
+            message: "Resuming the course must keep pending notifications at 0 until turned on again"
+        )
+
+        // Inverted wait to ensure no delayed auto-reschedule turns reminders back on after resuming.
+        let unexpectedAutoOn = NSPredicate { _, _ in
+            turnOffButton.exists || (self.readPendingNotificationsSnapshot()?.count ?? 0) > 0
+        }
+        let staysOffExpectation = XCTNSPredicateExpectation(predicate: unexpectedAutoOn, object: NSObject())
+        staysOffExpectation.isInverted = true
+        XCTAssertEqual(
+            XCTWaiter.wait(for: [staysOffExpectation], timeout: 1.5),
+            .completed,
+            "Reminders must remain off with 0 pending notifications after resuming until manually turned on"
+        )
+
+        // Manually turn reminders back on -> notifications reschedule cleanly.
+        if webView.exists && !turnOnButton.isHittable {
+            scrollUntilHittable(turnOnButton, in: webView, maxSwipes: 6)
+        }
+        tapWhenReady(turnOnButton, message: "Turn on reminders button should be tappable after resuming the course")
+        waitUntilExists(
+            turnOffButton,
+            message: "Manually turning reminders on after resuming should show 'Turn off reminders'"
+        )
+        waitUntilExists(
+            staticTextContaining("Reminders are on. Next: "),
+            message: "Manually turning reminders on after resuming should show 'Reminders are on. Next: ...'"
+        )
+        let pendingAfterManualOn = waitForPendingNotificationBatch(
+            expectedFullCount: 12,
+            expectedTitle: "Time to log your shot",
+            message: "Manually turning reminders on after resuming must reschedule pending weekly notifications"
+        )
+        XCTAssertFalse(pendingAfterManualOn.isEmpty, "Should reschedule pending notifications after manually turning on")
+
+        // Pausing the course from Me also disables the switch, shows notActive, cancels pending, and resume stays off.
+        let pausedChip = app.buttons["Paused"]
+        if webView.exists && !pausedChip.isHittable {
+            scrollUpUntilHittable(pausedChip, in: webView, maxSwipes: 6)
+        }
+        tapWhenReady(pausedChip, message: "Paused chip should be tappable on Me")
+        waitUntilExists(notActiveText, message: "Pausing the course from Me must show the inactive-course reminder message")
+        XCTAssertFalse(turnOnButton.isEnabled, "Reminders switch must be disabled while the course is Paused")
+        XCTAssertFalse(turnOffButton.exists, "Turn off reminders button must disappear while Paused")
+        waitForPendingNotificationsEmpty(message: "Pausing the course must cancel all pending notifications (0 remaining)")
+
+        if webView.exists && !maintenanceChip.isHittable {
+            scrollUpUntilHittable(maintenanceChip, in: webView, maxSwipes: 6)
+        }
+        tapWhenReady(maintenanceChip, message: "Maintenance dose chip should be tappable to resume from Paused")
+        waitUntilEnabled(turnOnButton, message: "Resuming from Paused should re-enable 'Turn on reminders'")
+        waitUntilNotExists(notActiveText, message: "Inactive-course message should disappear after resuming from Paused")
+        XCTAssertFalse(turnOffButton.exists, "Reminders must stay OFF after resuming from Paused")
+        waitForPendingNotificationsEmpty(message: "Resuming from Paused must keep pending notifications at 0")
     }
 }

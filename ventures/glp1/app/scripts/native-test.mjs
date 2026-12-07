@@ -35,10 +35,16 @@ const EXPECTED_TESTS = [
   { scenario: '09', name: 'test09_phoneRemindersAllowShowsNext' },
   { scenario: '10', name: 'test10_phoneRemindersTurnOffRestoresToggle' },
   { scenario: '11', name: 'test11_phoneRemindersDenyShowsDeniedAndStaysOff' },
+  { scenario: '12', name: 'test12_phoneRemindersStopCourseDisablesAndResumeStaysOff' },
 ];
 
-const BATCH_MAIN_TESTS = EXPECTED_TESTS.slice(0, 10).map((t) => `AppUITests/AppUITests/${t.name}`);
-const BATCH_DENY_TESTS = EXPECTED_TESTS.slice(10).map((t) => `AppUITests/AppUITests/${t.name}`);
+const BATCH_DENY_NAMES = new Set(['test11_phoneRemindersDenyShowsDeniedAndStaysOff']);
+const BATCH_MAIN_TESTS = EXPECTED_TESTS
+  .filter((t) => !BATCH_DENY_NAMES.has(t.name))
+  .map((t) => `AppUITests/AppUITests/${t.name}`);
+const BATCH_DENY_TESTS = EXPECTED_TESTS
+  .filter((t) => BATCH_DENY_NAMES.has(t.name))
+  .map((t) => `AppUITests/AppUITests/${t.name}`);
 
 function fail(msg) {
   console.error(`native:test: ${msg}`);
@@ -251,7 +257,7 @@ try {
   buildStatus = buildRun.status ?? 1;
 
   if (buildStatus === 0) {
-    // Batch 1 (tests 01..10): fresh notification authorization state so test09 sees the system prompt.
+    // Batch 1 (tests 01..10, 12): fresh notification authorization state so test09 sees the system prompt.
     resetUITestBundlePermissions(sim.udid);
     const mainRun = spawnSync(
       'xcodebuild',
