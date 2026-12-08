@@ -14,12 +14,18 @@ importers:
       '@capacitor/core':
         specifier: ^8.6.3
         version: 8.6.3
+      '@capacitor/filesystem':
+        specifier: ^8.1.6
+        version: 8.1.6(@capacitor/core@8.6.3)
       '@capacitor/ios':
         specifier: ^8.6.3
         version: 8.6.3(@capacitor/core@8.6.3)
       '@capacitor/local-notifications':
         specifier: ^8.3.1
         version: 8.3.1(@capacitor/core@8.6.3)
+      '@capacitor/share':
+        specifier: ^8.0.3
+        version: 8.0.3(@capacitor/core@8.6.3)
       '@hono/node-server':
         specifier: ^1.14.0
         version: 1.19.19(hono@4.13.19)
@@ -179,6 +185,11 @@ packages:
   '@capacitor/core@8.6.3':
     resolution: {integrity: sha512-WJ/DM2OTriEED5sI4jUyJU0NL3QJ/YenS2+SepW/nghMA5ixFJhm8NqGWdqDYYg+eRtJkjD8PcXtIxy4zTP0PA==}
 
+  '@capacitor/filesystem@8.1.6':
+    resolution: {integrity: sha512-gDSaxJB85Q4Iy0Ot4Qd/i8bCFK+qkT6RDQdr1Mv51UgWvHJQHXw+kzGP8wniBklakOor4Gh/6r4rEEFd0U+6Ww==}
+    peerDependencies:
+      '@capacitor/core': '>=8.0.0'
+
   '@capacitor/ios@8.6.3':
     resolution: {integrity: sha512-6J51zrE2pjH5SuQJ7n8WfffDGKeK1N504cydhxiuY5R0gfndyIajnhmhPlyA6BYKXObVC3ylwXPBdwFiInGvTA==}
     peerDependencies:
@@ -188,6 +199,14 @@ packages:
     resolution: {integrity: sha512-F7zu/+p/mIR958YP4axOkeI5hBKRaXDyYjbNPrAil2wWfd7OxScPSTvP9t85NpQ0eULVRu0/sntoxOg6ck477A==}
     peerDependencies:
       '@capacitor/core': '>=8.0.0'
+
+  '@capacitor/share@8.0.3':
+    resolution: {integrity: sha512-gnvZBV1NPu2B8vd1UKncR56G15ueHd0aZLqgDov++t3SmTBG9Q0VrAZ1VnHn5stxlmglVaTb4RwopMgbpLzroA==}
+    peerDependencies:
+      '@capacitor/core': '>=8.0.0'
+
+  '@capacitor/synapse@1.0.4':
+    resolution: {integrity: sha512-/C1FUo8/OkKuAT4nCIu/34ny9siNHr9qtFezu4kxm6GY1wNFxrCFWjfYx5C1tUhVGz3fxBABegupkpjXvjCHrw==}
 
   '@esbuild/aix-ppc64@0.28.2':
     resolution: {integrity: sha512-XExcO+dvLKvVtNTibSTBej1NCAbaGhWn9Ww1ZPx80qsahhPFe/8jgWP0IchNe0F3HwkU7n8ejhH8bjonqht8mQ==}
@@ -1425,6 +1444,11 @@ snapshots:
     dependencies:
       tslib: 2.9.1
 
+  '@capacitor/filesystem@8.1.6(@capacitor/core@8.6.3)':
+    dependencies:
+      '@capacitor/core': 8.6.3
+      '@capacitor/synapse': 1.0.4
+
   '@capacitor/ios@8.6.3(@capacitor/core@8.6.3)':
     dependencies:
       '@capacitor/core': 8.6.3
@@ -1432,6 +1456,12 @@ snapshots:
   '@capacitor/local-notifications@8.3.1(@capacitor/core@8.6.3)':
     dependencies:
       '@capacitor/core': 8.6.3
+
+  '@capacitor/share@8.0.3(@capacitor/core@8.6.3)':
+    dependencies:
+      '@capacitor/core': 8.6.3
+
+  '@capacitor/synapse@1.0.4': {}
 
   '@esbuild/aix-ppc64@0.28.2':
     optional: true

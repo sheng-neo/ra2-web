@@ -18,6 +18,7 @@ import { cloudState } from '../cloud';
 import { isActiveCourse, isValidReminderSchedule, type Derived } from '../derive';
 import { BackupError, buildBackup, buildCsv, download, importBackup } from '../exportData';
 import { features } from '../features';
+import { isNativeApp } from '../files';
 import { LANGUAGE_NAMES, msg, useT } from '../i18n';
 import { canRemind, isPhoneRemindersAvailable, plannedTimes, usePhoneReminderSwitch } from '../reminders';
 import { setUi, toast } from '../store';
@@ -30,6 +31,7 @@ export function Me({ profile, d, onRedoSetup }: { profile: Profile; d: Derived; 
   const fileRef = useRef<HTMLInputElement>(null);
   const [manual, setManual] = useState(String(profile.proteinManualG ?? ''));
   const phoneAvailable = isPhoneRemindersAvailable();
+  const native = isNativeApp();
   const phone = usePhoneReminderSwitch(profile.phoneReminders);
   const inactive = reg && !isActiveCourse(reg.status);
   const eligible = canRemind(reg);
@@ -43,12 +45,12 @@ export function Me({ profile, d, onRedoSetup }: { profile: Profile; d: Derived; 
     toast(msg('toast.statusChanged', { status: statusLabel(status, lang) }));
   };
 
-  const addToCalendar = () => {
+  const addToCalendar = async () => {
     if (!reg || d.nextDue === null) return;
     const p = zonedParts(d.nextDue, d.tz);
     const title = reminderTitle(drug?.route ?? 'sc', lang);
-    void download(reminderFileName(lang), reminderIcs(reg.schedule, { year: p.year, month: p.month, day: p.day, hour: p.hour, minute: p.minute }, `${crypto.randomUUID()}@glp1-companion`, lang, title), 'text/calendar');
-    toast(msg('toast.calendar'));
+    const saved = await download(reminderFileName(lang), reminderIcs(reg.schedule, { year: p.year, month: p.month, day: p.day, hour: p.hour, minute: p.minute }, `${crypto.randomUUID()}@glp1-companion`, lang, title), 'text/calendar');
+    if (saved && !native) toast(msg('toast.calendar'));
   };
 
   // The profile keeps the older `script` field in step with the language.
@@ -103,7 +105,7 @@ export function Me({ profile, d, onRedoSetup }: { profile: Profile; d: Derived; 
             {t('me.backup.restore')}
           </button>
         </div>
-        {features.hostServices && cloudState() === 'on' ? <p className="muted">{t('me.backup.cloud')}</p> : <p className="warn">{t('me.backup.local')}</p>}
+        {!native && features.hostServices && cloudState() === 'on' ? <p className="muted">{t('me.backup.cloud')}</p> : <p className="warn">{t(native ? 'me.backup.localApp' : 'me.backup.local')}</p>}
         <input
           ref={fileRef}
           type="file"

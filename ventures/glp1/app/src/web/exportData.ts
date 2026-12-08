@@ -11,11 +11,12 @@ import type { Profile } from '../core/types';
 import { zonedParts } from '../core/tz';
 import { fromKg, unitLabel, type WeightUnit } from '../core/units';
 import { db, RECORD_TABLES, type RecordTable } from './db';
-import { saveViaClaude } from './cloud';
 import { features } from './features';
+import { saveFile } from './files';
 import { ROUTINE_IDS, routineTitle, type Routine } from './content/workouts';
-import { translator } from './i18n/translate';
+import { msg, translator } from './i18n/translate';
 import { sync } from './reminders';
+import { toast } from './store';
 
 export interface Backup {
   app: 'glp1-companion';
@@ -93,16 +94,14 @@ export async function buildCsv(lang: Lang): Promise<string> {
   return '﻿' + rows.map((r) => r.map(csvCell).join(',')).join('\n');
 }
 
-export async function download(name: string, content: string, type: string): Promise<void> {
-  if (features.hostServices && (await saveViaClaude(name, content, type).catch(() => false))) return;
-  const url = URL.createObjectURL(new Blob([content], { type }));
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = name;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+export async function download(name: string, content: string, type: string): Promise<boolean> {
+  try {
+    await saveFile(name, content, type);
+    return true;
+  } catch {
+    toast(msg('toast.exportFailed'));
+    return false;
+  }
 }
 
 /** Why a backup file was refused. The screen turns the code into text in the user's language. */
