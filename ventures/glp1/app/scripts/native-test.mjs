@@ -36,6 +36,9 @@ const EXPECTED_TESTS = [
   { scenario: '10', name: 'test10_phoneRemindersTurnOffRestoresToggle' },
   { scenario: '11', name: 'test11_phoneRemindersDenyShowsDeniedAndStaysOff' },
   { scenario: '12', name: 'test12_phoneRemindersStopCourseDisablesAndResumeStaysOff' },
+  { scenario: '13', name: 'test13_exportBackupOpensShareSheetAndDismisses' },
+  { scenario: '14', name: 'test14_exportCsvOpensShareSheetAndDismisses' },
+  { scenario: '15', name: 'test15_exportCalendarOpensShareSheetAndDismisses' },
 ];
 
 const BATCH_DENY_NAMES = new Set(['test11_phoneRemindersDenyShowsDeniedAndStaysOff']);

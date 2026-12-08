@@ -206,11 +206,11 @@ pnpm native:sync
 # 2. 为 iOS 模拟器构建 App.app（输出在已忽略的 ios/DerivedData/ 下）
 pnpm native:ios
 
-# 3. 在 iPhone 17 模拟器上跑 XCUITest 自动界面测试（共 12 条，截图导出到已忽略的 ios/test-shots/）
+# 3. 在 iPhone 17 模拟器上跑 XCUITest 自动界面测试（共 15 条，截图导出到已忽略的 ios/test-shots/）
 pnpm native:test
 ```
 
-本地手机提醒仅在原生外壳内显示（通过 `@capacitor/local-notifications` 在本机设一次性本地通知，不联网、不用系统重复通知；开关打开时才向系统申请通知权限，浏览器版隐藏该段）。`pnpm native:test` 使用独立的测试包名（`com.example.glp1companion.uitest`）与构建配置 `UITest`，不会触碰模拟器上正常安装的 `com.example.glp1companion`。
+本地手机提醒仅在原生外壳内显示（通过 `@capacitor/local-notifications` 在本机设一次性本地通知，不联网、不用系统重复通知；开关打开时才向系统申请通知权限，浏览器版隐藏该段）。导出备份（JSON）、导出表格（CSV）和添加到手机日历（ICS）在原生外壳内通过 `@capacitor/filesystem` 写入应用私有缓存目录（`Library/Caches/exports/`，每次写入前清空旧文件）后经 `@capacitor/share` 交给系统分享面板，无需新增 `Info.plist` 权限说明。`pnpm native:test` 使用独立的测试包名（`com.example.glp1companion.uitest`）与构建配置 `UITest`，不会触碰模拟器上正常安装的 `com.example.glp1companion`。
 
 默认按 `Release` 配置构建，产物路径为 `ios/DerivedData/Build/Products/Release-iphonesimulator/App.app`（可通过 `IOS_CONFIGURATION=Debug pnpm native:ios` 切换）。
 

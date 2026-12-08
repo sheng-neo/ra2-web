@@ -1804,4 +1804,261 @@ final class AppUITests: XCTestCase {
         XCTAssertFalse(turnOffButton.exists, "Reminders must stay OFF after resuming from Paused")
         waitForPendingNotificationsEmpty(message: "Resuming from Paused must keep pending notifications at 0")
     }
+
+    // MARK: - File Export & Share Sheet Helpers
+
+    private func utcDateString(for date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.dateFormat = "yyyy-MM-dd"
+        return formatter.string(from: date)
+    }
+
+    private func shareSheetElement() -> XCUIElement {
+        app.otherElements["ActivityListView"].firstMatch
+    }
+
+    private func shareSheetCaptionLabels(in sheet: XCUIElement) -> [String] {
+        let captions = sheet.descendants(matching: .any)
+            .matching(
+                NSPredicate(
+                    format: "identifier IN %@",
+                    ["LP.CaptionBar.TopCaption", "LP.CaptionBar.BottomCaption"]
+                )
+            )
+            .allElementsBoundByIndex
+            .map(\.label)
+            .filter { !$0.isEmpty }
+        if !captions.isEmpty {
+            return captions
+        }
+        return sheet.navigationBars.descendants(matching: .any)
+            .allElementsBoundByIndex
+            .map(\.label)
+            .filter { !$0.isEmpty }
+    }
+
+    private func waitForShareSheet(
+        expectedFileNames: [String],
+        expectedTypeTokens: [String],
+        timeout: TimeInterval = 15,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) -> XCUIElement {
+        let sheet = shareSheetElement()
+        waitUntilExists(
+            sheet,
+            timeout: timeout,
+            message: "System share sheet (ActivityListView) should appear after tapping export",
+            file: file,
+            line: line
+        )
+
+        let expectedBaseNames = expectedFileNames.map { ($0 as NSString).deletingPathExtension }
+        let normalizedTokens = expectedTypeTokens.map { $0.lowercased() }
+        waitUntil(
+            timeout: timeout,
+            message: "Share sheet header should display expected file name (\(expectedFileNames)) with type (\(expectedTypeTokens))",
+            file: file,
+            line: line
+        ) { [self] in
+            let labels = shareSheetCaptionLabels(in: sheet)
+            guard !labels.isEmpty else { return false }
+
+            // Match either full filename (e.g. "glp1-records-2026-12-08.csv") or
+            // LinkPresentation split header (TopCaption = stem, BottomCaption contains file type).
+            if labels.contains(where: { expectedFileNames.contains($0) }) {
+                return true
+            }
+            let hasStem = labels.contains { expectedBaseNames.contains($0) }
+            let joinedLower = labels.joined(separator: " ").lowercased()
+            let hasType = normalizedTokens.contains { joinedLower.contains($0) }
+            return hasStem && hasType
+        }
+        return sheet
+    }
+
+    private func dismissShareSheet(
+        _ sheet: XCUIElement,
+        timeout: TimeInterval = 15,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        guard sheet.exists else { return }
+
+        let closeLabels = ["Close", "关闭", "關閉", "Cancel", "取消"]
+        let closeButton = sheet.buttons
+            .matching(NSPredicate(format: "label IN %@", closeLabels))
+            .firstMatch
+        let dismissRegion = app.otherElements["PopoverDismissRegion"].firstMatch
+
+        if closeButton.exists && closeButton.isHittable {
+            closeButton.tap()
+        } else if dismissRegion.exists && dismissRegion.isHittable {
+            dismissRegion.tap()
+        } else {
+            let navBar = sheet.navigationBars.firstMatch
+            if navBar.exists {
+                navBar.swipeDown()
+            } else {
+                sheet.swipeDown()
+            }
+        }
+
+        waitUntilNotExists(
+            sheet,
+            timeout: timeout,
+            message: "System share sheet should dismiss cleanly",
+            file: file,
+            line: line
+        )
+    }
+
+    private func assertNoToasts(
+        forbiddenSubstrings: [String],
+        timeout: TimeInterval = 1.5,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        let unexpectedToastPredicate = NSPredicate { _, _ in
+            forbiddenSubstrings.contains { substring in
+                self.staticTextContaining(substring).exists
+            }
+        }
+        let noToastExpectation = XCTNSPredicateExpectation(predicate: unexpectedToastPredicate, object: NSObject())
+        noToastExpectation.isInverted = true
+        let result = XCTWaiter.wait(for: [noToastExpectation], timeout: timeout)
+        XCTAssertEqual(
+            result,
+            .completed,
+            "Unexpected toast appeared matching one of \(forbiddenSubstrings)",
+            file: file,
+            line: line
+        )
+    }
+
+    private func assertAppUsableAfterDismissingShareSheet(
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        XCTAssertEqual(app.state, .runningForeground, "App should remain in foreground after dismissing share sheet", file: file, line: line)
+        tapWhenReady(app.buttons["Today"], message: "Today tab should remain tappable after dismissing share sheet", file: file, line: line)
+        waitUntilExists(app.staticTexts["Today's log"], message: "Today screen should load normally after dismissing share sheet", file: file, line: line)
+        tapWhenReady(app.buttons["Me"], message: "Me tab should remain tappable after dismissing share sheet", file: file, line: line)
+        waitUntilExists(app.staticTexts["Backup and export"], message: "Me screen should load normally after dismissing share sheet", file: file, line: line)
+    }
+
+    // MARK: - 13. Me -> Export backup -> system share sheet with JSON filename -> dismiss -> app usable
+
+    func test13_exportBackupOpensShareSheetAndDismisses() {
+        launchFresh()
+        completeSetupUSZepbound()
+
+        tapWhenReady(app.buttons["Me"], message: "Me tab should be tappable")
+        waitUntilExists(app.staticTexts["Backup and export"], message: "Backup and export card should appear on Me")
+        waitUntilExists(
+            staticTextContaining("Right now your records are kept in this app on this phone, with no backup."),
+            message: "Native app should show me.backup.localApp notice on Me"
+        )
+        XCTAssertFalse(
+            staticTextContaining("in this phone's browser").exists,
+            "Native app must not show browser-only backup notice"
+        )
+
+        let dateBefore = utcDateString(for: Date())
+        let exportButton = app.buttons["Export backup"]
+        tapWhenReady(exportButton, message: "Export backup button should be tappable")
+
+        let sheet = shareSheetElement()
+        addTeardownBlock { [weak self] in
+            guard let self else { return }
+            if sheet.exists {
+                self.dismissShareSheet(sheet)
+            }
+        }
+
+        let dateAfter = utcDateString(for: Date())
+        let expectedNames = Array(Set([dateBefore, dateAfter].map { "glp1-backup-\($0).json" }))
+        _ = waitForShareSheet(expectedFileNames: expectedNames, expectedTypeTokens: ["json"])
+
+        captureScreenshot("13-export-backup-sheet")
+
+        dismissShareSheet(sheet)
+        assertNoToasts(forbiddenSubstrings: ["The file could not be created"])
+        assertAppUsableAfterDismissingShareSheet()
+    }
+
+    // MARK: - 14. Me -> Export spreadsheet (CSV) -> system share sheet with CSV filename -> dismiss -> app usable
+
+    func test14_exportCsvOpensShareSheetAndDismisses() {
+        launchFresh()
+        completeSetupUSZepbound()
+
+        tapWhenReady(app.buttons["Me"], message: "Me tab should be tappable")
+        waitUntilExists(app.staticTexts["Backup and export"], message: "Backup and export card should appear on Me")
+
+        let dateBefore = utcDateString(for: Date())
+        let csvButton = app.buttons["Export spreadsheet (CSV)"]
+        tapWhenReady(csvButton, message: "Export spreadsheet (CSV) button should be tappable")
+
+        let sheet = shareSheetElement()
+        addTeardownBlock { [weak self] in
+            guard let self else { return }
+            if sheet.exists {
+                self.dismissShareSheet(sheet)
+            }
+        }
+
+        let dateAfter = utcDateString(for: Date())
+        let expectedNames = Array(Set([dateBefore, dateAfter].map { "glp1-records-\($0).csv" }))
+        _ = waitForShareSheet(
+            expectedFileNames: expectedNames,
+            expectedTypeTokens: ["csv", "comma", "text", "文本", "逗号", "逗號"]
+        )
+
+        captureScreenshot("14-export-csv-sheet")
+
+        dismissShareSheet(sheet)
+        assertNoToasts(forbiddenSubstrings: ["The file could not be created"])
+        assertAppUsableAfterDismissingShareSheet()
+    }
+
+    // MARK: - 15. Me -> Add to phone calendar -> system share sheet with reminder.ics -> dismiss -> no toast.calendar -> app usable
+
+    func test15_exportCalendarOpensShareSheetAndDismisses() {
+        launchFresh()
+        completeSetupUSZepbound()
+
+        tapWhenReady(app.buttons["Me"], message: "Me tab should be tappable")
+        waitUntilExists(app.staticTexts["Reminders"], message: "Reminders card should appear on Me")
+
+        let calendarButton = app.buttons["Add to phone calendar"]
+        tapWhenReady(calendarButton, message: "Add to phone calendar button should be tappable")
+
+        let sheet = shareSheetElement()
+        addTeardownBlock { [weak self] in
+            guard let self else { return }
+            if sheet.exists {
+                self.dismissShareSheet(sheet)
+            }
+        }
+
+        _ = waitForShareSheet(
+            expectedFileNames: ["reminder.ics"],
+            expectedTypeTokens: ["ics", "calendar", "日历", "行事曆"]
+        )
+
+        captureScreenshot("15-export-calendar-sheet")
+
+        dismissShareSheet(sheet)
+        assertNoToasts(
+            forbiddenSubstrings: [
+                "Calendar file created.",
+                "The file could not be created",
+            ]
+        )
+        assertAppUsableAfterDismissingShareSheet()
+    }
 }
