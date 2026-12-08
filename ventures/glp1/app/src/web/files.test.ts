@@ -8,22 +8,25 @@ import { newProfile } from '../core/profile';
 import { base, db } from './db';
 import { derive } from './derive';
 import { buildBackup, download, importBackup } from './exportData';
-import { isNativeApp } from './files';
+import { isNativeApp, saveFile } from './files';
 import { translator } from './i18n/translate';
 import { Me } from './screens/Me';
 import { toast } from './store';
+import { wipeAllData } from './wipe';
 
 vi.mock('./store', () => ({ toast: vi.fn() }));
 vi.hoisted(() => vi.stubEnv('VITE_BUILD_PROFILE', 'launch'));
 
 function nativePlugins(native = true) {
-  const rmdir = vi.fn<FilesystemPlugin['rmdir']>().mockResolvedValue(undefined);
-  const writeFile = vi.fn<FilesystemPlugin['writeFile']>().mockImplementation(async ({ path }) => ({
-    uri: 'file:///container/Library/Caches/' + encodeURI(path),
-  }));
+  const files = new Set<string>();
+  const rmdir = vi.fn<FilesystemPlugin['rmdir']>().mockImplementation(async () => { files.clear(); });
+  const writeFile = vi.fn<FilesystemPlugin['writeFile']>().mockImplementation(async ({ path }) => {
+    files.add(path);
+    return { uri: 'file:///container/Library/Caches/' + encodeURI(path) };
+  });
   const share = vi.fn<SharePlugin['share']>().mockResolvedValue({});
   vi.stubGlobal('window', { Capacitor: { isNativePlatform: () => native, Plugins: { Filesystem: { rmdir, writeFile }, Share: { share } } } });
-  return { rmdir, writeFile, share };
+  return { rmdir, writeFile, share, files };
 }
 
 afterEach(() => {
@@ -51,34 +54,51 @@ it('writes the original backup on first export and the shared content restores t
 });
 
 it('keeps each file until its sheet closes and preserves the CSV BOM and ICS line endings', async () => {
-  const { rmdir, writeFile, share } = nativePlugins();
+  const { rmdir, writeFile, share, files } = nativePlugins();
   let closeSheet!: () => void;
-  share.mockImplementationOnce(() => new Promise((resolve) => { closeSheet = () => resolve({}); }));
+  share.mockImplementation(() => new Promise((resolve) => { closeSheet = () => resolve({}); }));
   const csv = '\uFEFFDate,Note\nToday,"a,b"';
   const ics = 'BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n';
   const first = download('records.csv', csv, 'text/csv');
   const second = download('reminder.ics', ics, 'text/calendar');
   await vi.waitFor(() => expect(share).toHaveBeenCalledTimes(1));
   expect(rmdir).toHaveBeenCalledTimes(1);
+  expect([...files]).toEqual(['exports/records.csv']);
+  let finishCleanup!: () => void;
+  rmdir.mockImplementationOnce(() => new Promise((resolve) => {
+    finishCleanup = () => { files.clear(); resolve(); };
+  }));
+  closeSheet();
+  await vi.waitFor(() => expect(rmdir).toHaveBeenCalledTimes(2));
+  expect(writeFile).toHaveBeenCalledTimes(1);
+  finishCleanup();
+  await vi.waitFor(() => expect(share).toHaveBeenCalledTimes(2));
+  expect([...files]).toEqual(['exports/reminder.ics']);
   closeSheet();
   expect(await Promise.all([first, second])).toEqual([true, true]);
+  expect(files.size).toBe(0);
   expect(writeFile.mock.calls.map(([{ path, data }]) => [path, data])).toEqual([
     ['exports/records.csv', csv], ['exports/reminder.ics', ics],
   ]);
-  const cleanup = rmdir.mock.invocationCallOrder;
-  const writes = writeFile.mock.invocationCallOrder;
-  expect(cleanup[0]).toBeLessThan(writes[0]);
-  expect(share.mock.invocationCallOrder[0]).toBeLessThan(cleanup[1]);
-  expect(cleanup[1]).toBeLessThan(writes[1]);
+  expect(rmdir).toHaveBeenCalledTimes(4);
   expect(share).toHaveBeenLastCalledWith({ files: ['file:///container/Library/Caches/exports/reminder.ics'] });
 });
 
 it('quietly dismisses a canceled share sheet', async () => {
-  const { share } = nativePlugins();
+  const { share, files } = nativePlugins();
   share.mockRejectedValueOnce(new Error('Share canceled'));
   await download('reminder.ics', '', 'text/calendar');
   expect(share).toHaveBeenCalledTimes(1);
+  expect(files.size).toBe(0);
   expect(toast).not.toHaveBeenCalled();
+});
+
+it('removes the export and propagates the original share error', async () => {
+  const { share, files } = nativePlugins();
+  const failure = new Error('share failed');
+  share.mockRejectedValueOnce(failure);
+  await expect(saveFile('a.json', '{}', 'application/json')).rejects.toBe(failure);
+  expect(files.size).toBe(0);
 });
 
 it.each(['rmdir', 'writeFile', 'share'] as const)('reports a %s failure once and allows the next export', async (method) => {
@@ -86,7 +106,7 @@ it.each(['rmdir', 'writeFile', 'share'] as const)('reports a %s failure once and
   plugins[method].mockRejectedValueOnce(new Error('failed'));
   expect(await download('a.json', '{}', 'application/json')).toBe(false);
   expect(toast).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ key: 'toast.exportFailed' }));
-  expect(plugins.rmdir).toHaveBeenCalledTimes(1);
+  expect(plugins.rmdir).toHaveBeenCalledTimes(method === 'share' ? 2 : 1);
   expect(plugins.writeFile).toHaveBeenCalledTimes(method === 'rmdir' ? 0 : 1);
   expect(plugins.share).toHaveBeenCalledTimes(method === 'share' ? 1 : 0);
   expect(await download('b.json', '{}', 'application/json')).toBe(true);
@@ -96,6 +116,34 @@ it('reports a missing native plugin', async () => {
   vi.stubGlobal('window', { Capacitor: { isNativePlatform: () => true, Plugins: {} } });
   expect(await download('a.json', '{}', 'application/json')).toBe(false);
   expect(toast).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ key: 'toast.exportFailed' }));
+});
+
+it.each([false, true])('cleans the cache before the wipe reload even when removal fails=%s', async (fails) => {
+  const { rmdir, files } = nativePlugins();
+  files.add('exports/old.json');
+  if (fails) rmdir.mockRejectedValueOnce(new Error('removal failed'));
+  const reload = vi.fn();
+  vi.stubGlobal('location', { reload });
+  await wipeAllData();
+  expect(rmdir).toHaveBeenCalledExactlyOnceWith({ path: 'exports', directory: 'CACHE', recursive: true });
+  expect(reload).toHaveBeenCalledOnce();
+  expect(rmdir.mock.invocationCallOrder[0]).toBeLessThan(reload.mock.invocationCallOrder[0]);
+  expect(files.size).toBe(fails ? 1 : 0);
+});
+
+it.each([true, false])('cleans stale exports on app start only on native platforms (native=%s)', async (native) => {
+  vi.resetModules();
+  const { rmdir, writeFile, share, files } = nativePlugins(native);
+  files.add('exports/old.json');
+  const render = vi.fn();
+  vi.doMock('react-dom/client', () => ({ createRoot: () => ({ render }) }));
+  vi.stubGlobal('document', { documentElement: {}, getElementById: () => ({}), querySelector: () => null });
+  await import('./main');
+  await vi.waitFor(() => expect(render).toHaveBeenCalledOnce());
+  expect(rmdir).toHaveBeenCalledTimes(native ? 1 : 0);
+  expect(files.size).toBe(native ? 0 : 1);
+  expect(writeFile).not.toHaveBeenCalled();
+  expect(share).not.toHaveBeenCalled();
 });
 
 it.each([

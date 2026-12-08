@@ -6,6 +6,7 @@ import { wipeCloud } from './cloud';
 import { wipeInstall } from './counting';
 import { db } from './db';
 import { features } from './features';
+import { clearExportCache } from './files';
 import { cancelAllReminders } from './reminders';
 
 export async function wipeAllData(): Promise<void> {
@@ -14,6 +15,7 @@ export async function wipeAllData(): Promise<void> {
   if (features.anonymousCounts || features.proInterest) await wipeInstall().catch(() => undefined);
   await db.delete();
   try {
+    await clearExportCache();
     await cancelAllReminders();
   } finally {
     location.reload();

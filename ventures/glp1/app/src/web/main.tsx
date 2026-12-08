@@ -5,12 +5,14 @@ import { App } from './App';
 import { initCloud, inClaude } from './cloud';
 import { startCounting } from './counting';
 import { features } from './features';
+import { clearExportCache } from './files';
 import { applyDocumentLang, translate } from './i18n';
 import { savedLang } from './lang';
 import { startReminders } from './reminders';
 import './styles.css';
 
 async function boot() {
+  await clearExportCache();
   const root = createRoot(document.getElementById('root')!);
   // 在 claude.ai 里打开时，先从账号里拉回记录，再显示（避免换手机时先看到引导页）。
   // The saved language is read before the first render, so a Chinese profile never flashes English.

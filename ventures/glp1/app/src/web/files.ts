@@ -18,23 +18,34 @@ export function isNativeApp(): boolean {
   return capacitor()?.isNativePlatform?.() === true;
 }
 
+const exportCache = { directory: 'CACHE' as Directory.Cache, path: 'exports', recursive: true };
+
+export async function clearExportCache(): Promise<void> {
+  try {
+    if (isNativeApp()) await capacitor()?.Plugins?.Filesystem?.rmdir(exportCache);
+  } catch {
+    // Best effort: the folder may already be gone.
+  }
+}
+
 async function shareFile(name: string, content: string) {
   const { Filesystem, Share } = capacitor()?.Plugins ?? {};
   if (!Filesystem || !Share) throw new Error('Missing native export plugin');
-  const cache = { directory: 'CACHE' as Directory.Cache, path: 'exports', recursive: true };
   try {
-    await Filesystem.rmdir(cache);
+    await Filesystem.rmdir(exportCache);
   } catch (error) {
     // First export, or the OS already evicted the cache.
     if ((error as { code?: string } | null)?.code !== 'OS-PLUG-FILE-0008') throw error;
   }
   const { uri } = await Filesystem.writeFile({
-    ...cache, path: `${cache.path}/${name}`, data: content, encoding: 'utf8' as Encoding.UTF8,
+    ...exportCache, path: `${exportCache.path}/${name}`, data: content, encoding: 'utf8' as Encoding.UTF8,
   });
   try {
     await Share.share({ files: [uri] });
   } catch (error) {
     if ((error as { message?: string } | null)?.message !== 'Share canceled') throw error;
+  } finally {
+    await clearExportCache();
   }
 }
 
