@@ -14,6 +14,8 @@ private final class SafeTopContainerViewController: UIViewController {
     private var webViewLoadingObservation: NSKeyValueObservation?
     private var pendingProbeView: UIView?
     private var pendingProbeTimer: Timer?
+    private var exportsProbeView: UIView?
+    private var exportsProbeTimer: Timer?
 #endif
 
     fileprivate static let adaptiveBackground = UIColor { traits in
@@ -64,6 +66,9 @@ private final class SafeTopContainerViewController: UIViewController {
             if ProcessInfo.processInfo.arguments.contains("--uitest-probe-notifications") {
                 installPendingNotificationsProbe()
             }
+            if ProcessInfo.processInfo.arguments.contains("--uitest-probe-exports") {
+                installExportsProbe()
+            }
         }
 #endif
     }
@@ -71,6 +76,7 @@ private final class SafeTopContainerViewController: UIViewController {
 #if DEBUG && targetEnvironment(simulator) && UITEST_RESET
     deinit {
         pendingProbeTimer?.invalidate()
+        exportsProbeTimer?.invalidate()
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -78,6 +84,9 @@ private final class SafeTopContainerViewController: UIViewController {
         publishWebViewTimeZoneIfNeeded()
         if pendingProbeView != nil {
             refreshPendingNotificationsProbe()
+        }
+        if exportsProbeView != nil {
+            refreshExportsProbe()
         }
     }
 
@@ -146,6 +155,48 @@ private final class SafeTopContainerViewController: UIViewController {
                 self?.pendingProbeView?.accessibilityValue = json
             }
         }
+    }
+
+    private func installExportsProbe() {
+        let probe = UIView(frame: CGRect(x: 1, y: 0, width: 1, height: 1))
+        probe.backgroundColor = .clear
+        probe.isUserInteractionEnabled = false
+        probe.isAccessibilityElement = true
+        probe.accessibilityIdentifier = "uitest-exports-probe"
+        probe.accessibilityValue = "{\"checkedAtMs\":0,\"exists\":false,\"files\":[]}"
+        view.addSubview(probe)
+        exportsProbeView = probe
+        refreshExportsProbe()
+        exportsProbeTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
+            self?.refreshExportsProbe()
+        }
+    }
+
+    private func refreshExportsProbe() {
+        guard Bundle.main.bundleIdentifier == "com.example.glp1companion.uitest" else { return }
+        let fm = FileManager.default
+        let exportsDir = fm.urls(for: .cachesDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("exports", isDirectory: true)
+        var exists = false
+        var files: [String] = []
+        if let dir = exportsDir {
+            var isDir: ObjCBool = false
+            if fm.fileExists(atPath: dir.path, isDirectory: &isDir) {
+                exists = true
+                if isDir.boolValue {
+                    files = ((try? fm.contentsOfDirectory(atPath: dir.path)) ?? []).sorted()
+                }
+            }
+        }
+        let checkedAtMs = Int64((Date().timeIntervalSince1970 * 1000.0).rounded())
+        let payload: [String: Any] = [
+            "checkedAtMs": checkedAtMs,
+            "exists": exists,
+            "files": files,
+        ]
+        guard let data = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]),
+              let json = String(data: data, encoding: .utf8) else { return }
+        exportsProbeView?.accessibilityValue = json
     }
 #endif
 }

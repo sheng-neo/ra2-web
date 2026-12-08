@@ -18,11 +18,14 @@ final class AppUITests: XCTestCase {
 
     // MARK: - Launch & Wait Helpers (no fixed sleep, no coordinate taps)
 
-    private func launchFresh(probeNotifications: Bool = false) {
+    private func launchFresh(probeNotifications: Bool = false, probeExports: Bool = false) {
         app.terminate()
         var args = ["--uitest-reset", "-AutomaticMinimizationEnabled", "NO"]
         if probeNotifications {
             args.append("--uitest-probe-notifications")
+        }
+        if probeExports {
+            args.append("--uitest-probe-exports")
         }
         app.launchArguments = args
         app.launch()
@@ -1807,6 +1810,54 @@ final class AppUITests: XCTestCase {
 
     // MARK: - File Export & Share Sheet Helpers
 
+    private func readExportsCacheSnapshot() -> (checkedAtMs: Int64, exists: Bool, files: [String])? {
+        let probe = app.otherElements["uitest-exports-probe"]
+        guard probe.exists,
+              let raw = probe.value as? String,
+              let data = raw.data(using: .utf8),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let checkedAtMs = (json["checkedAtMs"] as? NSNumber)?.int64Value,
+              let exists = json["exists"] as? Bool,
+              let files = json["files"] as? [String] else {
+            return nil
+        }
+        return (checkedAtMs, exists, files)
+    }
+
+    private func waitForExportsCacheContainingOnly(
+        expectedFileNames: [String],
+        timeout: TimeInterval = 10,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        waitUntil(
+            timeout: timeout,
+            message: "Expected Library/Caches/exports to hold exactly one expected file (\(expectedFileNames)) while share sheet is open",
+            file: file,
+            line: line
+        ) { [self] in
+            guard let snap = readExportsCacheSnapshot() else { return false }
+            return snap.exists && snap.files.count == 1 && expectedFileNames.contains(snap.files[0])
+        }
+    }
+
+    private func waitForExportsCacheEmpty(
+        afterMs: Int64,
+        timeout: TimeInterval = 15,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        waitUntil(
+            timeout: timeout,
+            message: "Expected Library/Caches/exports to be empty or absent after dismissing share sheet",
+            file: file,
+            line: line
+        ) { [self] in
+            guard let snap = readExportsCacheSnapshot() else { return false }
+            return snap.checkedAtMs >= afterMs && (!snap.exists || snap.files.isEmpty)
+        }
+    }
+
     private func utcDateString(for date: Date) -> String {
         let formatter = DateFormatter()
         formatter.calendar = Calendar(identifier: .gregorian)
@@ -1950,10 +2001,10 @@ final class AppUITests: XCTestCase {
         waitUntilExists(app.staticTexts["Backup and export"], message: "Me screen should load normally after dismissing share sheet", file: file, line: line)
     }
 
-    // MARK: - 13. Me -> Export backup -> system share sheet with JSON filename -> dismiss -> app usable
+    // MARK: - 13. Me -> Export backup -> system share sheet with JSON filename -> dismiss -> exports cache empty -> app usable
 
     func test13_exportBackupOpensShareSheetAndDismisses() {
-        launchFresh()
+        launchFresh(probeExports: true)
         completeSetupUSZepbound()
 
         tapWhenReady(app.buttons["Me"], message: "Me tab should be tappable")
@@ -1982,18 +2033,21 @@ final class AppUITests: XCTestCase {
         let dateAfter = utcDateString(for: Date())
         let expectedNames = Array(Set([dateBefore, dateAfter].map { "glp1-backup-\($0).json" }))
         _ = waitForShareSheet(expectedFileNames: expectedNames, expectedTypeTokens: ["json"])
+        waitForExportsCacheContainingOnly(expectedFileNames: expectedNames)
 
         captureScreenshot("13-export-backup-sheet")
 
         dismissShareSheet(sheet)
+        let dismissedAtMs = Int64((Date().timeIntervalSince1970 * 1000.0).rounded())
+        waitForExportsCacheEmpty(afterMs: dismissedAtMs)
         assertNoToasts(forbiddenSubstrings: ["The file could not be created"])
         assertAppUsableAfterDismissingShareSheet()
     }
 
-    // MARK: - 14. Me -> Export spreadsheet (CSV) -> system share sheet with CSV filename -> dismiss -> app usable
+    // MARK: - 14. Me -> Export spreadsheet (CSV) -> system share sheet with CSV filename -> dismiss -> exports cache empty -> app usable
 
     func test14_exportCsvOpensShareSheetAndDismisses() {
-        launchFresh()
+        launchFresh(probeExports: true)
         completeSetupUSZepbound()
 
         tapWhenReady(app.buttons["Me"], message: "Me tab should be tappable")
@@ -2017,18 +2071,21 @@ final class AppUITests: XCTestCase {
             expectedFileNames: expectedNames,
             expectedTypeTokens: ["csv", "comma", "text", "文本", "逗号", "逗號"]
         )
+        waitForExportsCacheContainingOnly(expectedFileNames: expectedNames)
 
         captureScreenshot("14-export-csv-sheet")
 
         dismissShareSheet(sheet)
+        let dismissedAtMs = Int64((Date().timeIntervalSince1970 * 1000.0).rounded())
+        waitForExportsCacheEmpty(afterMs: dismissedAtMs)
         assertNoToasts(forbiddenSubstrings: ["The file could not be created"])
         assertAppUsableAfterDismissingShareSheet()
     }
 
-    // MARK: - 15. Me -> Add to phone calendar -> system share sheet with reminder.ics -> dismiss -> no toast.calendar -> app usable
+    // MARK: - 15. Me -> Add to phone calendar -> system share sheet with reminder.ics -> dismiss -> exports cache empty -> no toast.calendar -> app usable
 
     func test15_exportCalendarOpensShareSheetAndDismisses() {
-        launchFresh()
+        launchFresh(probeExports: true)
         completeSetupUSZepbound()
 
         tapWhenReady(app.buttons["Me"], message: "Me tab should be tappable")
@@ -2049,10 +2106,13 @@ final class AppUITests: XCTestCase {
             expectedFileNames: ["reminder.ics"],
             expectedTypeTokens: ["ics", "calendar", "日历", "行事曆"]
         )
+        waitForExportsCacheContainingOnly(expectedFileNames: ["reminder.ics"])
 
         captureScreenshot("15-export-calendar-sheet")
 
         dismissShareSheet(sheet)
+        let dismissedAtMs = Int64((Date().timeIntervalSince1970 * 1000.0).rounded())
+        waitForExportsCacheEmpty(afterMs: dismissedAtMs)
         assertNoToasts(
             forbiddenSubstrings: [
                 "Calendar file created.",
