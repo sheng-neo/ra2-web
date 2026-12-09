@@ -50,7 +50,7 @@
 - 上架版开关和不联网检查：`src/core/features.ts`、`.env.launch`、`scripts/check-launch.mjs`、`scripts/check-redlines.mjs`
 - 手机提醒什么时候响、写什么：`src/core/reminders.ts` 和它的测试
 - 使用计数发什么、什么时候发：`src/core/counts.ts`、`src/web/counting.ts`、`server/count.ts`
-- 用户读到的每一句话：`src/web/i18n/`
+- 用户读到的每一句话：`src/web/i18n/`，以及隐私政策正文 `src/web/content/privacy.ts`
 - 送审和法律文件：`docs/review/`、`docs/legal/`，以及本文件
 
 另外：

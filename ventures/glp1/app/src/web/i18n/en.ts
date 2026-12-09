@@ -445,6 +445,9 @@ export const en = {
   // The list itself is not in this file. It is the guide's own text, word for word (core/medGuide.ts).
   // These are the few words of ours around it. They must not describe, rank or sum up what the guide says.
   'guide.title': 'Warning signs in the Medication Guide',
+  // The privacy policy screen (Me). Its body is content/privacy.ts. {date} is the policy's date line.
+  'privacy.title': 'Privacy policy',
+  'privacy.updated': '{app} · Last updated: {date}',
   // The button on a danger-symptom alert. It opens the whole list, never one item.
   'guide.open': 'See the warning signs in the Medication Guide',
   // Fixed wording. {brand} is the person's medication. {dated} is the guide's own date line: "revised 06/2026", "issued 07/2026".

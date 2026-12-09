@@ -39,7 +39,8 @@ const PROTECTED = [
   APP + 'src/core/counts.ts',
   APP + 'src/web/counting.ts',
   APP + 'server/count.ts',
-  // Every text a user reads.
+  // Every text a user reads, the privacy policy included.
+  APP + 'src/web/content/privacy.ts',
   APP + 'src/web/i18n/',
   // Documents for the reviewer and the lawyer, and the team rules themselves.
   'ventures/glp1/docs/review/',

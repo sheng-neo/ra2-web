@@ -409,6 +409,8 @@ export const hans: Messages = {
 
   // ── Warning signs in the Medication Guide ──
   'guide.title': '《用药指南》里的警示症状',
+  'privacy.title': '隐私政策',
+  'privacy.updated': '{app} · 最后更新：{date}',
   'guide.open': '看《用药指南》里的警示症状',
   'guide.source': '出自 {brand} 的美国《用药指南》（Medication Guide），{dated}。这些是药厂的原话，经美国食品药品监督管理局（FDA）批准。这里没有一句是本应用写的。',
   'guide.parts': '这里是指南的三部分：最重要的信息、严重副作用，以及用药过量时怎么办。完整的指南随处方药一起给你，也可以在这个网址看到：',
