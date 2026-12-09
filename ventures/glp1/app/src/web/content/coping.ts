@@ -138,3 +138,8 @@ export function copingFor(kind: SymptomKind | 'other', lang: Lang): CopingCard |
   const c = CARDS.find((x) => x.forSymptoms.includes(kind as SymptomKind));
   return c && localize(c, lang);
 }
+
+/** Whether a coping card exists for a card id or symptom kind (language-independent). */
+export function hasCopingCard(id: string): boolean {
+  return CARDS.some((x) => x.id === id || x.forSymptoms.includes(id as SymptomKind));
+}

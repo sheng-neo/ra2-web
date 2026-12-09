@@ -8,6 +8,7 @@
   --brand-ink: #ffffff;
   --accent: #f2b880;
   --accent-mark: #c47428;
+  --chart-neutral: #92867b;
   --warn-bg: #fff4e0;
   --warn-ink: #8a4b00;
   --alert: #b3261e;
@@ -29,6 +30,7 @@
     --brand-ink: #10241e;
     --accent: #e0a46a;
     --accent-mark: #e0a46a;
+    --chart-neutral: #7e746a;
     --warn-bg: #3a2c16;
     --warn-ink: #f3c98b;
     --alert: #ff8a80;
@@ -48,6 +50,7 @@
   --brand-ink: #10241e;
   --accent: #e0a46a;
   --accent-mark: #e0a46a;
+  --chart-neutral: #7e746a;
   --warn-bg: #3a2c16;
   --warn-ink: #f3c98b;
   --alert: #ff8a80;
@@ -327,6 +330,13 @@ input:not([type='checkbox']) {
   padding: 10px 12px;
   min-height: 44px;
 }
+/* Native date/time inputs have an intrinsic minimum width that scales with font-size on iOS WebKit;
+   capping keeps them inside the viewport at AX5 so the page does not zoom out horizontally. */
+input[type='time'],
+input[type='datetime-local'] {
+  font-size: clamp(16px, 1em, 22px);
+  min-width: 0;
+}
 label {
   display: block;
   margin: 10px 0 4px;
@@ -346,6 +356,7 @@ label.check input {
 .bar-track {
   height: 10px;
   background: var(--chip);
+  box-shadow: inset 0 0 0 1px var(--chart-neutral);
   border-radius: 999px;
   overflow: hidden;
   margin: 6px 0;
@@ -400,10 +411,10 @@ label.check input {
   stroke: var(--brand);
   stroke-width: 2;
   stroke-dasharray: 5 5;
-  opacity: 0.6;
+  opacity: 0.8;
 }
 .curve-ref {
-  stroke: var(--line);
+  stroke: var(--chart-neutral);
   stroke-dasharray: 3 4;
 }
 .curve-now {
@@ -443,7 +454,7 @@ label.check input {
 }
 .barv {
   width: 100%;
-  background: var(--chip);
+  background: var(--chart-neutral);
   border-radius: 6px 6px 0 0;
   min-height: 2px;
 }
@@ -461,12 +472,16 @@ label.check input {
   bottom: calc(56px + env(safe-area-inset-bottom));
   max-width: 560px;
   margin: 0 auto;
+  max-height: calc(100dvh - 56px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  display: flex;
+  flex-direction: column;
   background: linear-gradient(to top, var(--bg) 85%, transparent);
   padding: 8px 12px 6px;
   z-index: 10;
 }
 .quick {
   display: flex;
+  flex: none;
   gap: 6px;
   overflow-x: auto;
   padding-bottom: 6px;
@@ -488,6 +503,7 @@ label.check input {
 }
 .bar {
   display: flex;
+  flex: none;
   gap: 6px;
   align-items: center;
   background: var(--card);
@@ -499,6 +515,8 @@ label.check input {
   border-color: var(--brand);
 }
 .bar input {
+  flex: 1;
+  min-width: 0;
   border: none;
   background: transparent;
   min-height: 44px;
@@ -508,6 +526,7 @@ label.check input {
   outline: none;
 }
 .send {
+  flex: none;
   border: none;
   background: var(--brand);
   color: var(--brand-ink);
@@ -519,9 +538,12 @@ label.check input {
   font-weight: 600;
 }
 .pending {
-  max-height: 46dvh;
+  max-height: 42dvh;
+  flex: 0 1 auto;
+  min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
   margin-bottom: 6px;
 }
 .pcard {
@@ -656,9 +678,13 @@ label.check input {
   align-items: center;
   z-index: 30;
   max-width: calc(100% - 32px);
+  max-height: calc(100dvh - 24px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  overflow-y: auto;
+  overscroll-behavior: contain;
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.2);
 }
 .toast span {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -706,6 +732,9 @@ label.check input {
   bottom: 0;
   margin: 6px -18px 0;
   padding: 8px 18px 18px;
+  max-height: 48dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   background: inherit;
 }
 .triage h2 {
@@ -752,21 +781,25 @@ label.check input {
   flex-direction: column;
   gap: 6px;
   margin: 8px 0;
-  max-height: 36dvh;
+  max-height: min(55dvh, max(36dvh, 8em));
   overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
 }
 .list-item {
+  flex: none;
   text-align: left;
   border: 1px solid var(--line);
   background: var(--card);
   border-radius: 12px;
   padding: 10px 12px;
   min-height: 44px;
+  line-height: 1.3;
   max-width: 100%;
   overflow-wrap: break-word;
   cursor: pointer;
   display: flex;
   flex-direction: column;
+  gap: 2px;
 }
 .list-item.on {
   border-color: var(--brand);
@@ -783,6 +816,11 @@ label.check input {
   background: var(--bg);
   border-top: 1px solid var(--line);
   justify-content: flex-end;
+  max-height: 50dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  align-content: flex-start;
 }
 .form {
   display: flex;
@@ -796,13 +834,18 @@ label.check input {
 .nav {
   flex-wrap: wrap;
 }
-/* A note in the setup bar takes its own line above the buttons, so it is never scrolled out of view. */
+/* A note in the setup bar takes its own line above the buttons, so it is never scrolled out of view.
+   At very large text sizes it scrolls inside itself so the warning stays readable and the dose field stays reachable. */
 .nav .nav-note {
   flex: 0 0 100%;
   margin: 0;
+  max-height: 24dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
 }
 .onboarding.with-note {
-  padding-bottom: calc(12em + 120px + env(safe-area-inset-bottom));
+  padding-bottom: calc(max(12em + 120px, 52dvh) + env(safe-area-inset-bottom));
 }
 /* Feet and inches: two short inputs side by side, each followed by its unit. */
 .field {
@@ -990,6 +1033,8 @@ label.check input {
   top: 0;
   z-index: 1;
   background: var(--bg);
+  max-height: 45dvh;
+  overflow-y: auto;
   padding: calc(12px + env(safe-area-inset-top)) 0 8px;
 }
 .guide-close {

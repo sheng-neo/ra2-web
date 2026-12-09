@@ -20,8 +20,9 @@ export function TriageModal({ profile }: { profile: Profile }) {
   // Which cards the hits show depends on the build: the card of each rule, or one fixed card (core/alert.ts).
   const cards = triage ? alertCards(triage.hits, where, t.lang, features.triageDetailCards, triage.wrote === true) : [];
   const open = Boolean(triage && cards.length > 0);
+  const guideOpen = Boolean(features.guideWarningSigns && guide);
   useScrollLock(open);
-  useModalFocus(open && !guide, dialogRef, titleRef);
+  useModalFocus(open, dialogRef, titleRef, { layer: 2, focusInitialOnReveal: true });
   if (!triage || !cards.length) return null;
   const emergency = cards.some((c) => c.card.showEmergency);
   const num = emergencyDial(where);
@@ -34,8 +35,8 @@ export function TriageModal({ profile }: { profile: Profile }) {
       role="alertdialog"
       aria-modal="true"
       aria-label={t('triage.aria')}
-      aria-hidden={guide || undefined}
-      inert={guide || undefined}
+      aria-hidden={guideOpen || undefined}
+      inert={guideOpen || undefined}
     >
       <div className={`triage ${cards[0].level}`}>
         {cards.map(({ key, card }, i) => (

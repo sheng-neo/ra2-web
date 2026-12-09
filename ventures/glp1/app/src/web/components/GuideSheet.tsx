@@ -26,7 +26,7 @@ export function GuideSheet({ profile }: { profile: Profile }) {
   const close = useCallback(() => setUi({ guide: false }), []);
   // The sheet holds safety text and may lie over an alert: Escape closes it, focus lands on its title, and the page underneath stays locked.
   useScrollLock(guide);
-  useModalFocus(guide, sheetRef, titleRef, { onEscape: close });
+  useModalFocus(guide, sheetRef, titleRef, { onEscape: close, layer: 3 });
   if (!guide) return null;
   const reg = profile.regimen;
   const choice = guideChoice(reg, profile.region);

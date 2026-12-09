@@ -759,5 +759,22 @@ describe('launch build: Pro and anonymous counts', () => {
     // (That nothing was sent is checked for the whole file: any call to the network fails it.)
     await db.profile.clear();
   });
+
+  it('non-rendered modal states in the launch build never mark the page inert', () => {
+    for (const patch of [
+      { sheet: 'food' as SheetName, coping: null, triage: null },
+      { sheet: 'workout' as SheetName, coping: null, triage: null },
+      { sheet: null, coping: 'nausea', triage: null },
+      { sheet: null, coping: 'diarrhea', triage: null },
+      { sheet: null, coping: null, triage: { hits: [{ id: 'pregnancy' as const, level: 'contact' as const }], rowId: null } },
+      { sheet: null, coping: null, triage: { hits: [], rowId: null } },
+    ]) {
+      setUi({ ...patch, guide: false, localSheets: 0 });
+      const markup = renderToStaticMarkup(createElement(Screens, { profile: english }));
+      expect(markup, JSON.stringify(patch)).toContain('<div class="app-content">');
+      expect(markup, JSON.stringify(patch)).not.toMatch(/<div class="app-content"[^>]*inert/);
+    }
+    setUi({ sheet: null, coping: null, triage: null, guide: false, localSheets: 0 });
+  });
 });
 

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { thirdTab } from '../core/features';
+import { alertHits } from '../core/alert';
+import { thirdTab, type Features } from '../core/features';
 import { htmlLang, langOrDefault, type Lang } from '../core/i18n';
 import type { Profile } from '../core/types';
 import { GuideSheet } from './components/GuideSheet';
@@ -7,6 +8,7 @@ import { InputBar } from './components/InputBar';
 import { Sheets } from './components/Sheets';
 import { TriageModal } from './components/TriageModal';
 import { Toast } from './components/ui';
+import { hasCopingCard } from './content/coping';
 import { Ask } from './screens/Ask';
 import { Me } from './screens/Me';
 import { Onboarding } from './screens/Onboarding';
@@ -15,11 +17,35 @@ import { Trends } from './screens/Trends';
 import { updateProfile } from './actions';
 import { features } from './features';
 import { I18nProvider, translate, useT } from './i18n';
-import { useUi } from './store';
+import { flushPendingFocusRestore } from './modal';
+import { useUi, type UiState } from './store';
 import { useDerived, useNow, useProfile, useRecords } from './useData';
 
 const TABS = ['today', 'trends', 'ask', 'me'] as const;
 type Tab = (typeof TABS)[number];
+
+/**
+ * Computes which modal layers are genuinely rendered for the current UI state and build flags.
+ * Background content may only be marked `inert` / `aria-hidden` when a visible modal actually exists.
+ */
+export function visibleModals(
+  ui: Pick<UiState, 'triage' | 'sheet' | 'coping' | 'guide' | 'localSheets'>,
+  f: Pick<Features, 'foodAndProtein' | 'workouts' | 'copingCards' | 'triageDetailCards' | 'guideWarningSigns'>,
+  copingExists: (id: string) => boolean,
+) {
+  const sheetOpen =
+    ui.sheet === 'dose' ||
+    ui.sheet === 'weight' ||
+    ui.sheet === 'symptom' ||
+    (f.foodAndProtein && ui.sheet === 'food') ||
+    (f.workouts && ui.sheet === 'workout');
+  const copingOpen = Boolean(f.copingCards && ui.coping && copingExists(ui.coping));
+  const triageOpen = Boolean(ui.triage && alertHits(ui.triage.hits, f.triageDetailCards).length > 0);
+  const guideOpen = Boolean(f.guideWarningSigns && ui.guide);
+  const hasModal = sheetOpen || copingOpen || triageOpen || guideOpen || ui.localSheets > 0;
+  const sheetObscured = triageOpen || guideOpen;
+  return { sheetOpen, copingOpen, triageOpen, guideOpen, hasModal, sheetObscured };
+}
 
 /**
  * `bootLang` is the language of the saved profile, read before the first render (see main.tsx).
@@ -48,13 +74,26 @@ function Main({ profile }: { profile: Profile }) {
   const now = useNow();
   const rec = useRecords();
   const d = useDerived(profile, rec, now);
-  const { triage, sheet, coping, guide, localSheets } = useUi();
-  const hasModal = Boolean(triage || sheet || coping || guide || localSheets > 0);
-  const sheetObscured = Boolean(triage || guide);
+  const ui = useUi();
+  const { hasModal, sheetObscured } = visibleModals(
+    ui,
+    {
+      foodAndProtein: features.foodAndProtein,
+      workouts: features.workouts,
+      copingCards: features.copingCards,
+      triageDetailCards: features.triageDetailCards,
+      guideWarningSigns: features.guideWarningSigns,
+    },
+    features.copingCards ? hasCopingCard : () => false,
+  );
 
   useEffect(() => {
     document.documentElement.classList.toggle('large', profile.largeText);
   }, [profile.largeText]);
+
+  useEffect(() => {
+    flushPendingFocusRestore();
+  }, [hasModal, sheetObscured]);
 
   return (
     <div className="app" lang={htmlLang(t.lang)}>
@@ -74,11 +113,12 @@ function Main({ profile }: { profile: Profile }) {
             </button>
           ))}
         </nav>
-        <Toast />
       </div>
+      {/* Toast sits above sheets (z-index 30 > 20) so Undo stays reachable while FoodSheet stays open, and hides behind alerts/guide (40/50). */}
       <div className="sheets-layer" aria-hidden={sheetObscured || undefined} inert={sheetObscured || undefined}>
         <Sheets profile={profile} d={d} />
         <div id="modal-host" />
+        <Toast />
       </div>
       <TriageModal profile={profile} />
       {features.guideWarningSigns && <GuideSheet profile={profile} />}

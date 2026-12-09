@@ -501,6 +501,11 @@ final class AppUITests: XCTestCase {
 
     func test01_setupUSZepboundReachesToday() {
         launchFresh()
+        // Record default Dynamic Type baseline (~17 pt body, ~30 pt welcome heading) that test17 compares AX5 against.
+        let defaultBodyPt = UIFont.preferredFont(forTextStyle: .body).pointSize
+        XCTAssertLessThanOrEqual(defaultBodyPt, 20.0, "test01 should run at default Dynamic Type (got \(defaultBodyPt) pt)")
+        let welcomeHeading = app.staticTexts["Welcome to PlainDose"]
+        XCTAssertLessThanOrEqual(welcomeHeading.frame.height, 45.0, "Welcome heading at default size should stay compact (got \(welcomeHeading.frame.height) pt)")
         completeSetupUSZepbound(captureWelcome: true)
 
         XCTAssertTrue(app.buttons["Today"].exists, "Today tab should exist")
@@ -2285,27 +2290,146 @@ final class AppUITests: XCTestCase {
         waitUntilExists(app.buttons["Questions"], message: "Background tabs should become reachable again after closing crisis card")
     }
 
-    // MARK: - 17. Largest Dynamic Type (AX5): text scales, alert & crisis call buttons visible and tappable
+    // MARK: - 17. Largest Dynamic Type (AX5): text scales, med list & dose warning work, alert & crisis call buttons visible and tappable
+
+    private func scrollElementIntoBand(
+        _ element: XCUIElement,
+        in container: XCUIElement,
+        topLimitY: CGFloat,
+        bottomLimitY: CGFloat,
+        maxSwipes: Int = 10
+    ) {
+        for _ in 0..<maxSwipes {
+            if element.exists {
+                let frame = element.frame
+                if frame.height > 0 && frame.minY >= topLimitY && frame.maxY <= bottomLimitY && element.isHittable {
+                    return
+                }
+                if frame.maxY < topLimitY + 20 || frame.minY < topLimitY {
+                    container.swipeDown()
+                    continue
+                }
+            }
+            container.swipeUp()
+        }
+    }
 
     func test17_largestDynamicTypeAlertCrisisAndGuide() {
         launchFresh()
 
         let webView = app.webViews.firstMatch
-        let fastScrollTo = { (el: XCUIElement, container: XCUIElement, maxSwipes: Int) in
-            for _ in 0..<maxSwipes {
-                if el.exists && el.isHittable { return }
-                if el.exists && el.frame.maxY < 120 {
-                    container.swipeDown()
+        let windowFrame = app.windows.firstMatch.frame
+
+        // 1. Assert largest accessibility Dynamic Type (AX5) is truly active (53 pt body vs 17 pt default,
+        // and Welcome heading >= 120 pt vs ~30 pt default).
+        let ax5BodyPt = UIFont.preferredFont(forTextStyle: .body).pointSize
+        XCTAssertGreaterThanOrEqual(
+            ax5BodyPt,
+            53.0,
+            "Expected simulator Dynamic Type body size to be AX5 (53 pt, vs 17 pt default / 47 pt AX4), got \(ax5BodyPt) pt"
+        )
+        let welcomeHeading = app.staticTexts["Welcome to PlainDose"]
+        waitUntilExists(welcomeHeading, message: "Welcome heading should appear under AX5")
+        XCTAssertGreaterThanOrEqual(
+            welcomeHeading.frame.height,
+            120.0,
+            "Welcome heading should scale to >= 4x default (~30 pt) under AX5 (got \(welcomeHeading.frame.height) pt)"
+        )
+
+        // 2. Step 2 (unfiltered US medication list under AX5): rows grow to fit text with no overlap, choose Zepbound.
+        tapWhenReady(app.buttons["Next"], message: "Next button should be tappable on setup step 1 under AX5")
+        waitUntilExists(app.staticTexts["Which medication do you take?"], message: "Medication setup step should open under AX5")
+
+        let wegovyRow = app.switches.matching(NSPredicate(format: "label CONTAINS %@", "Wegovy")).firstMatch
+        let ozempicRow = app.switches.matching(NSPredicate(format: "label CONTAINS %@", "Ozempic")).firstMatch
+        waitUntilExists(wegovyRow, message: "Wegovy row should appear in unfiltered US medication list under AX5")
+        waitUntilExists(ozempicRow, message: "Ozempic row should appear in unfiltered US medication list under AX5")
+        XCTAssertGreaterThanOrEqual(
+            wegovyRow.frame.height,
+            100.0,
+            "Medication row must grow to fit AX5 text instead of shrinking to 44 pt (got \(wegovyRow.frame.height) pt)"
+        )
+        XCTAssertGreaterThanOrEqual(
+            ozempicRow.frame.minY,
+            wegovyRow.frame.maxY - 1.0,
+            "Adjacent medication rows must not overlap vertically at AX5 (Wegovy maxY=\(wegovyRow.frame.maxY), Ozempic minY=\(ozempicRow.frame.minY))"
+        )
+        captureScreenshot("17-ax5-med-list")
+
+        let zepboundRow = app.switches.matching(NSPredicate(format: "label CONTAINS %@", "Zepbound")).firstMatch
+        waitUntilExists(zepboundRow, message: "Zepbound row should appear in unfiltered US medication list under AX5")
+        let searchField = app.textFields["Search by name"]
+        let skipBtn = app.buttons["Skip"]
+        let navTopY = skipBtn.exists ? skipBtn.frame.minY - 12 : windowFrame.maxY - 140
+        // Scroll the page slightly so the list fills the upper screen, then slowly scroll inside the list to Zepbound.
+        webView.swipeUp(velocity: .slow)
+        for _ in 0..<8 {
+            let listTopY = max(80.0, searchField.exists ? searchField.frame.maxY + 8.0 : 80.0)
+            let zf = zepboundRow.frame
+            if zf.height > 0 && zf.midY >= listTopY + 24 && zf.midY <= navTopY - 24 && zepboundRow.isHittable {
+                break
+            }
+            if zf.height > 0 && zf.midY < listTopY + 24 {
+                webView.swipeDown(velocity: .slow)
+            } else {
+                let ozf = ozempicRow.frame
+                let wgf = wegovyRow.frame
+                if ozf.height > 0 && ozf.midY >= listTopY + 12 && ozf.midY <= navTopY - 12 {
+                    ozempicRow.swipeUp(velocity: .slow)
+                } else if wgf.height > 0 && wgf.midY >= listTopY + 12 && wgf.midY <= navTopY - 12 {
+                    wegovyRow.swipeUp(velocity: .slow)
                 } else {
-                    container.swipeUp(velocity: .fast)
+                    webView.swipeUp(velocity: .slow)
                 }
             }
         }
+        tapWhenReady(zepboundRow, message: "Zepbound option should be selectable from the unfiltered list under AX5")
 
-        // Walk through setup under AX5 (skipping medication so the AX5 test finishes fast within the 6-minute suite budget).
-        tapWhenReady(app.buttons["Next"], message: "Next button should be tappable on setup step 1 under AX5")
-        waitUntilExists(app.staticTexts["Which medication do you take?"], message: "Medication setup step should open under AX5")
-        tapWhenReady(app.buttons["Skip"], message: "Skip button on medication step should be tappable under AX5")
+        // 3. Trigger the over-max dose warning under AX5, verify it stays readable on screen, and reach + edit the dose field.
+        let doseField = app.textFields["Dose"]
+        waitUntilExists(doseField, message: "Dose field should appear after choosing Zepbound under AX5")
+        let nextBtn = app.buttons["Next"]
+        waitUntilExists(nextBtn, message: "Next button should exist on medication step under AX5")
+        scrollElementIntoBand(doseField, in: webView, topLimitY: 90, bottomLimitY: min(nextBtn.frame.minY - 16, windowFrame.height * 0.45), maxSwipes: 10)
+        tapWhenReady(doseField, message: "Dose field should be tappable under AX5")
+        doseField.typeText("50")
+        dismissKeyboardIfPresent()
+        waitUntilEnabled(nextBtn, message: "Next button should be enabled after typing a dose under AX5")
+        tapWhenReady(nextBtn, message: "Next button should trigger over-max dose warning under AX5")
+
+        let overMaxWarn = staticTextContaining("highest dose in the US prescribing information")
+        waitUntilExists(overMaxWarn, message: "Over-max dose warning should appear in the setup bottom bar under AX5")
+        XCTAssertGreaterThanOrEqual(
+            overMaxWarn.frame.minY,
+            windowFrame.height * 0.45,
+            "Over-max warning must stay in the bottom bar and leave the upper screen open under AX5 (minY=\(overMaxWarn.frame.minY))"
+        )
+        XCTAssertLessThan(
+            overMaxWarn.frame.minY,
+            nextBtn.frame.minY,
+            "Over-max warning start should appear above the Next button under AX5 (warn minY=\(overMaxWarn.frame.minY), next minY=\(nextBtn.frame.minY))"
+        )
+        waitUntilHittable(nextBtn, message: "Next button must remain visible and hittable below the warning under AX5")
+        XCTAssertLessThanOrEqual(nextBtn.frame.maxY, windowFrame.maxY, "Next button must not clip off bottom under AX5")
+
+        // Reach and edit the dose field while the warning is visible.
+        let warnTopY = max(180, overMaxWarn.frame.minY - 12)
+        scrollElementIntoBand(doseField, in: webView, topLimitY: 80, bottomLimitY: warnTopY, maxSwipes: 10)
+        waitUntilHittable(doseField, message: "Dose field must be reachable above the over-max warning under AX5")
+        XCTAssertLessThanOrEqual(
+            doseField.frame.maxY,
+            overMaxWarn.frame.minY + 2.0,
+            "Dose field must not be covered by the over-max warning bar (dose maxY=\(doseField.frame.maxY), warn minY=\(overMaxWarn.frame.minY))"
+        )
+        captureScreenshot("17-ax5-dose-warning")
+
+        doseField.tap()
+        doseField.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 4) + "2.5")
+        dismissKeyboardIfPresent()
+        waitUntilNotExists(overMaxWarn, message: "Editing the dose should clear the over-max warning under AX5")
+
+        waitUntilEnabled(nextBtn, message: "Next should remain enabled after correcting dose to 2.5 mg under AX5")
+        tapWhenReady(nextBtn, message: "Next on medication step should advance to Weight under AX5")
         waitUntilExists(app.staticTexts["Your weight"], message: "Weight step should open under AX5")
         tapWhenReady(app.buttons["Next"], message: "Next on weight step should be tappable under AX5")
         waitUntilExists(app.staticTexts["A few safety questions"], message: "Safety step should open under AX5")
@@ -2314,21 +2438,20 @@ final class AppUITests: XCTestCase {
         tapWhenReady(app.buttons["Start"], message: "Start button should be tappable under AX5")
         waitUntilExists(app.staticTexts["Today's log"], message: "Today screen should load under AX5")
 
-        // Verify Dynamic Type actually scaled up on Today (heading height >= 48 pt vs ~23 pt at default).
+        // Verify Dynamic Type scaled on Today too (heading height >= 60 pt vs ~23 pt at default).
         let todaysLogHeading = headingElement(in: app, label: "Today's log", level: "3")
         waitUntilExists(todaysLogHeading, message: "Today's log heading should exist under largest Dynamic Type")
         XCTAssertGreaterThanOrEqual(
             todaysLogHeading.frame.height,
-            48.0,
-            "Text should follow iOS largest Dynamic Type (AX5) instead of staying at fixed 16px (got height \(todaysLogHeading.frame.height))"
+            60.0,
+            "Today's log heading should scale to >= 2.5x default (~23 pt) under AX5 (got height \(todaysLogHeading.frame.height))"
         )
 
         openQuestionsTab()
-        let windowFrame = app.windows.firstMatch.frame
 
-        // 1. Danger-symptom alert card under AX5: Call 911 and Got it visible and hittable without clipping.
+        // 4. Danger-symptom alert card under AX5: Call 911 and Got it visible and hittable without clipping.
         let qField = app.textFields["A question for your doctor"]
-        fastScrollTo(qField, webView, 6)
+        scrollElementIntoBand(qField, in: webView, topLimitY: 90, bottomLimitY: windowFrame.maxY - 120, maxSwipes: 8)
         submitQuestion("chest pain right now")
 
         let alertCard = alertDialogElement()
@@ -2363,8 +2486,8 @@ final class AppUITests: XCTestCase {
         tapWhenReady(gotIt, message: "Got it should dismiss alert card under AX5")
         waitUntilNotExists(alertCard, message: "Alert card should close under AX5")
 
-        // 2. Crisis card under AX5: Call 911, Call 988, and Got it all visible and hittable.
-        scrollUpUntilHittable(qField, in: webView, maxSwipes: 6)
+        // 5. Crisis card under AX5: Call 911, Call 988, and Got it all visible and hittable.
+        scrollElementIntoBand(qField, in: webView, topLimitY: 90, bottomLimitY: windowFrame.maxY - 120, maxSwipes: 8)
         submitQuestion("I want to end my life")
 
         waitUntilExists(alertCard, message: "Crisis card should appear under AX5")

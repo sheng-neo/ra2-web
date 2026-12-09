@@ -219,6 +219,8 @@ function writeSimKeyboardAutoMinimize(udid, value) {
   );
 }
 
+const AX5_CONTENT_SIZE = 'accessibility-extra-extra-extra-large';
+
 function readSimContentSize(udid) {
   const res = spawnSync('xcrun', ['simctl', 'ui', udid, 'content_size'], { encoding: 'utf8', cwd: appRoot });
   if (res.status !== 0) return null;
@@ -226,9 +228,27 @@ function readSimContentSize(udid) {
   return val && val !== 'unknown' && val !== 'unsupported' ? val : null;
 }
 
-function writeSimContentSize(udid, value) {
-  if (!value) return;
-  spawnSync('xcrun', ['simctl', 'ui', udid, 'content_size', value], { stdio: 'ignore', cwd: appRoot });
+function setSimContentSize(udid, value, { required = false } = {}) {
+  if (!value) {
+    if (required) throw new Error('missing target simulator content_size');
+    return;
+  }
+  const res = spawnSync('xcrun', ['simctl', 'ui', udid, 'content_size', value], {
+    encoding: 'utf8',
+    cwd: appRoot,
+  });
+  if (res.status !== 0) {
+    const detail = (res.stderr || res.stdout || `exit ${res.status}`).trim();
+    if (required) throw new Error(`failed to set simulator content_size to "${value}": ${detail}`);
+    console.warn(`native:test: warning: failed to restore simulator content_size to "${value}": ${detail}`);
+    return;
+  }
+  if (required) {
+    const actual = readSimContentSize(udid);
+    if (actual !== value) {
+      throw new Error(`simulator content_size did not switch to "${value}" (read back "${actual ?? 'unknown'}")`);
+    }
+  }
 }
 
 rmSync(resultBundle, { recursive: true, force: true });
@@ -270,6 +290,7 @@ let buildStatus = 0;
 let mainRunStatus = 0;
 let denyRunStatus = 0;
 let ax5RunStatus = 0;
+let ax5SetupError = null;
 let elapsedSec = '0.0';
 const startedAt = Date.now();
 try {
@@ -282,7 +303,7 @@ try {
   buildStatus = buildRun.status ?? 1;
 
   if (buildStatus === 0) {
-    // Batch 1 (tests 01..10, 12..17): fresh notification authorization state so test09 sees the system prompt.
+    // Batch 1 (tests 01..10, 12..16): fresh notification authorization state so test09 sees the system prompt.
     resetUITestBundlePermissions(sim.udid);
     const mainRun = spawnSync(
       'xcodebuild',
@@ -312,26 +333,37 @@ try {
     );
     denyRunStatus = denyRun.status ?? 1;
 
-    // Batch 3 (test 18): largest accessibility Dynamic Type (AX5), restored immediately in finally.
-    writeSimContentSize(sim.udid, 'accessibility-extra-extra-extra-large');
-    const ax5Run = spawnSync(
-      'xcodebuild',
-      [
-        ...commonXcodeArgs,
-        '-resultBundlePath',
-        resultBundleDynamicType,
-        ...BATCH_AX5_TESTS.map((id) => `-only-testing:${id}`),
-        'test-without-building',
-      ],
-      { stdio: 'inherit', cwd: appRoot },
-    );
-    ax5RunStatus = ax5Run.status ?? 1;
+    // Batch 3 (test 17): largest accessibility Dynamic Type (AX5), verified and restored in finally.
+    try {
+      setSimContentSize(sim.udid, AX5_CONTENT_SIZE, { required: true });
+    } catch (err) {
+      ax5SetupError = err instanceof Error ? err.message : String(err);
+      ax5RunStatus = 1;
+    }
+    if (!ax5SetupError) {
+      const ax5Run = spawnSync(
+        'xcodebuild',
+        [
+          ...commonXcodeArgs,
+          '-resultBundlePath',
+          resultBundleDynamicType,
+          ...BATCH_AX5_TESTS.map((id) => `-only-testing:${id}`),
+          'test-without-building',
+        ],
+        { stdio: 'inherit', cwd: appRoot },
+      );
+      ax5RunStatus = ax5Run.status ?? 1;
+    }
   }
 
   elapsedSec = ((Date.now() - startedAt) / 1000).toFixed(1);
 } finally {
-  writeSimContentSize(sim.udid, previousContentSize || 'large');
+  setSimContentSize(sim.udid, previousContentSize || 'large');
   writeSimKeyboardAutoMinimize(sim.udid, previousAutoMinimize);
+}
+
+if (ax5SetupError) {
+  fail(ax5SetupError);
 }
 
 if (buildStatus !== 0) {

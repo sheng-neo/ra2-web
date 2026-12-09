@@ -4,17 +4,17 @@ import { useT } from '../i18n';
 import { useModalFocus, useScrollLock } from '../modal';
 import { adjustLocalSheets, setUi, useUi } from '../store';
 
-export function Sheet({ open, title, onClose, children }: { open: boolean; title: string; onClose: () => void; children: ReactNode }) {
+export function Sheet({ open, title, onClose, children, managed = false }: { open: boolean; title: string; onClose: () => void; children: ReactNode; managed?: boolean }) {
   const t = useT();
   const sheetRef = useRef<HTMLDivElement>(null);
   const titleRef = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
-    if (!open) return;
+    if (!open || managed) return;
     adjustLocalSheets(1);
     return () => adjustLocalSheets(-1);
-  }, [open]);
+  }, [open, managed]);
   useScrollLock(open);
-  useModalFocus(open, sheetRef, titleRef, { onEscape: onClose, respectExistingFocus: true });
+  useModalFocus(open, sheetRef, titleRef, { onEscape: onClose, respectExistingFocus: true, layer: 1, includeToastInTab: true });
   if (!open) return null;
   const content = (
     <div className="sheet-backdrop" onClick={onClose}>

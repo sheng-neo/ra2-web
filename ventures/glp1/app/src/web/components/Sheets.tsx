@@ -108,13 +108,13 @@ function DoseSheet({ profile, d }: { profile: Profile; d: Derived }) {
   const oral = profile.regimen ? drugById(profile.regimen.drugId).route === 'oral' : false;
   if (!profile.regimen) {
     return (
-      <Sheet open title={t('action.logShot')} onClose={close}>
+      <Sheet open managed title={t('action.logShot')} onClose={close}>
         <p>{t('dose.setupFirst')}</p>
       </Sheet>
     );
   }
   return (
-    <Sheet open title={oral ? t('sheet.pill') : t('action.logShot')} onClose={close}>
+    <Sheet open managed title={oral ? t('sheet.pill') : t('action.logShot')} onClose={close}>
       <DoseForm profile={profile} d={d} onDone={close} />
     </Sheet>
   );
@@ -127,7 +127,7 @@ function WeightSheet({ profile, d }: { profile: Profile; d: Derived }) {
   const kg = toKg(Number(v), u);
   const valid = v !== '' && kg >= 30 && kg <= 300;
   return (
-    <Sheet open title={t('sheet.weight')} onClose={close}>
+    <Sheet open managed title={t('sheet.weight')} onClose={close}>
       <div className="form">
         <label>
           {t('weight.field', { unit: unitLabel(u, t.lang) })}
@@ -147,7 +147,7 @@ function SymptomSheet({ profile }: { profile: Profile }) {
   const lang = t.lang;
   const [kind, setKind] = useState<SymptomKind | null>(null);
   return (
-    <Sheet open title={t('sheet.symptom')} onClose={close}>
+    <Sheet open managed title={t('sheet.symptom')} onClose={close}>
       {!kind ? (
         <div className="grid3">
           {SYMPTOM_ORDER.map((s) => (
@@ -187,7 +187,7 @@ function FoodSheet() {
   const [grams, setGrams] = useState('');
   const g = Number(grams);
   return (
-    <Sheet open title={t('sheet.food')} onClose={close}>
+    <Sheet open managed title={t('sheet.food')} onClose={close}>
       <div className="form">
         <p className="muted">{t('food.tapOne')}</p>
         <div className="grid2">
@@ -218,7 +218,7 @@ function WorkoutSheet() {
   const [routine, setRoutine] = useState<Routine>('bodyweight');
   const [variant, setVariant] = useState<'standard' | 'light'>('light');
   return (
-    <Sheet open title={t('sheet.workout')} onClose={close}>
+    <Sheet open managed title={t('sheet.workout')} onClose={close}>
       <div className="form">
         <Chips options={ROUTINE_IDS.map((k) => ({ value: k, label: routineTitle(k, lang) }))} value={routine} onChange={setRoutine} />
         <Chips
@@ -251,7 +251,7 @@ function CopingSheet({ id }: { id: string }) {
   const c = copingById(id, t.lang) ?? copingFor(id as SymptomKind, t.lang);
   if (!c) return null;
   return (
-    <Sheet open title={c.title} onClose={() => setUi({ coping: null })}>
+    <Sheet open managed title={c.title} onClose={() => setUi({ coping: null })}>
       <CopingBody id={c.id} />
     </Sheet>
   );

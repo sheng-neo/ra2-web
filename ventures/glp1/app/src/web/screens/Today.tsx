@@ -68,8 +68,8 @@ export function Today({ profile, d, now, onOpenTrends, onOpenMe }: { profile: Pr
               <span id={curveValId} className="big">{d.curveNow ?? '–'}</span>
             </div>
             <Curve points={d.curve} nowMs={now} doseTimes={[]} height={70} compact />
+            <p id={curveNoteId} className="fine">{t('today.curve.note')}</p>
           </button>
-          <p id={curveNoteId} className="fine">{t('today.curve.note')}</p>
         </Card>
       )}
       {reg &&

@@ -8,6 +8,7 @@ import { storedHit, triageSymptom, triageText, type SymptomKind, type TriageCont
 import type { CourseStatus, FoodLog, Profile, Regimen, Source } from '../core/types';
 import { storedKg } from '../core/units';
 import { base, db, requestPersist, restore, softDelete, type RecordTable } from './db';
+import { hasCopingCard } from './content/coping';
 import { isActiveCourse } from './derive';
 import { features } from './features';
 import { msg, type MsgRef } from './i18n/translate';
@@ -89,7 +90,7 @@ export async function addSymptom(p: Profile, kind: SymptomKind, grade: number): 
   if (top) setUi({ triage: { hits, rowId: row.id } });
   else {
     toast(msg('toast.logged'), () => void softDelete('symptoms', row.id));
-    if (features.copingCards) setUi({ coping: kind });
+    if (features.copingCards && hasCopingCard(kind)) setUi({ coping: kind });
   }
   void requestPersist();
   return hits;
