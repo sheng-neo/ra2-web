@@ -2349,7 +2349,7 @@ final class StoreScreenshotsTests: XCTestCase {
         app.launch()
 
         waitUntilExists(
-            app.staticTexts["Hi, I'm your GLP-1 companion"],
+            app.staticTexts["Welcome to PlainDose"],
             message: "Expected fresh launch to open setup welcome screen before importing fixture"
         )
         assertWebViewUsesUSTimeZone()
@@ -2417,7 +2417,7 @@ final class StoreScreenshotsTests: XCTestCase {
         ]
         app.launch()
         waitUntilExists(
-            app.staticTexts["Hi, I'm your GLP-1 companion"],
+            app.staticTexts["Welcome to PlainDose"],
             message: "Welcome heading should appear on setup step 1"
         )
         waitUntilExists(
