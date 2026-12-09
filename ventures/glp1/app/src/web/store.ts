@@ -16,14 +16,21 @@ export interface UiState {
   coping: string | null;
   /** The list of warning signs from the Medication Guide is open. It lies over everything, an alert included. */
   guide: boolean;
+  /** Number of locally owned modal sheets (such as Pro or Usage counts) currently open. */
+  localSheets: number;
 }
 
-let state: UiState = { toast: null, triage: null, sheet: null, coping: null, guide: false };
+let state: UiState = { toast: null, triage: null, sheet: null, coping: null, guide: false, localSheets: 0 };
 const subs = new Set<() => void>();
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
 
 export function setUi(patch: Partial<UiState>): void {
   state = { ...state, ...patch };
+  subs.forEach((f) => f());
+}
+
+export function adjustLocalSheets(delta: number): void {
+  state = { ...state, localSheets: Math.max(0, state.localSheets + delta) };
   subs.forEach((f) => f());
 }
 

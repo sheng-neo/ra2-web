@@ -6,6 +6,7 @@ import { features } from './features';
 interface NativeWindow extends Window {
   Capacitor?: {
     isNativePlatform?: () => boolean;
+    getPlatform?: () => string;
     Plugins?: { Filesystem?: Pick<FilesystemPlugin, 'rmdir' | 'writeFile'>; Share?: Pick<SharePlugin, 'share'> };
   };
 }
@@ -16,6 +17,11 @@ function capacitor() {
 
 export function isNativeApp(): boolean {
   return capacitor()?.isNativePlatform?.() === true;
+}
+
+export function isNativeIos(): boolean {
+  const cap = capacitor();
+  return cap?.isNativePlatform?.() === true && (cap.getPlatform?.() ?? 'ios') === 'ios';
 }
 
 const exportCache = { directory: 'CACHE' as Directory.Cache, path: 'exports', recursive: true };

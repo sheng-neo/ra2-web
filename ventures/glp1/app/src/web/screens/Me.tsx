@@ -159,9 +159,9 @@ export function Me({ profile, d, onRedoSetup }: { profile: Profile; d: Derived; 
             {!eligible ? (
               <p className="fine">{t(inactive ? 'me.reminder.phone.notActive' : 'me.reminder.phone.setupFirst')}</p>
             ) : phone.denied ? (
-              <p className="warn">{t('me.reminder.phone.denied')}</p>
+              <p className="warn" role="alert">{t('me.reminder.phone.denied')}</p>
             ) : phoneOn ? (
-              <p className="fine">
+              <p className="fine" role="status">
                 {nextPhoneAt !== undefined
                   ? t('me.reminder.phone.next', { when: fmtWhen(nextPhoneAt, d.tz, now, lang) })
                   : t('me.reminder.phone.none')}
@@ -185,7 +185,7 @@ export function Me({ profile, d, onRedoSetup }: { profile: Profile; d: Derived; 
           />
           {profile.proteinMode === 'manual' && (
             <div className="row">
-              <input inputMode="numeric" placeholder={t('me.protein.placeholder')} value={manual} onChange={(e) => setManual(e.target.value)} />
+              <input inputMode="numeric" placeholder={t('me.protein.placeholder')} aria-label={t('me.protein.placeholder')} value={manual} onChange={(e) => setManual(e.target.value)} />
               <button className="btn" onClick={() => void updateProfile({ proteinManualG: Number(manual) || null }).then(() => toast(msg('toast.saved')))}>
                 {t('common.save')}
               </button>

@@ -1,9 +1,10 @@
 import { brandLabel, drugById } from '../../core/catalog';
 import { listNames } from '../../core/i18n';
-import { useEffect, useRef } from 'react';
+import { useCallback, useRef } from 'react';
 import { guideChoice, guideDated, guideOverdose, type GuideSection, type MedGuide } from '../../core/medGuide';
 import type { Profile } from '../../core/types';
 import { useT } from '../i18n';
+import { useModalFocus, useScrollLock } from '../modal';
 import { setUi, useUi } from '../store';
 
 /**
@@ -20,28 +21,24 @@ import { setUi, useUi } from '../store';
 export function GuideSheet({ profile }: { profile: Profile }) {
   const { guide } = useUi();
   const t = useT();
-  const closeRef = useRef<HTMLButtonElement>(null);
-  // The sheet holds safety text and may lie over an alert: Escape closes it, and focus moves into it.
-  useEffect(() => {
-    if (!guide) return;
-    closeRef.current?.focus();
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setUi({ guide: false });
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [guide]);
+  const sheetRef = useRef<HTMLDivElement>(null);
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  const close = useCallback(() => setUi({ guide: false }), []);
+  // The sheet holds safety text and may lie over an alert: Escape closes it, focus lands on its title, and the page underneath stays locked.
+  useScrollLock(guide);
+  useModalFocus(guide, sheetRef, titleRef, { onEscape: close });
   if (!guide) return null;
-  const close = () => setUi({ guide: false });
   const reg = profile.regimen;
   const choice = guideChoice(reg, profile.region);
   const drug = reg ? drugById(reg.drugId) : null;
   return (
     <div className="sheet-backdrop over-alert" onClick={close}>
-      <div className="sheet guide" role="dialog" aria-modal="true" aria-label={t('guide.title')} onClick={(e) => e.stopPropagation()}>
+      <div ref={sheetRef} className="sheet guide" role="dialog" aria-modal="true" aria-label={t('guide.title')} onClick={(e) => e.stopPropagation()}>
         <div className="sheet-head">
-          <h2>{t('guide.title')}</h2>
-          <button ref={closeRef} className="icon-btn" aria-label={t('common.close')} onClick={close}>
+          <h2 ref={titleRef} tabIndex={-1}>
+            {t('guide.title')}
+          </h2>
+          <button type="button" className="icon-btn" aria-label={t('common.close')} onClick={close}>
             ✕
           </button>
         </div>
@@ -54,7 +51,7 @@ export function GuideSheet({ profile }: { profile: Profile }) {
             <p>{reg ? t('guide.none') : t('dose.setupFirst')}</p>
           )}
           {/* The list is several screens long: a way out at its end too. */}
-          <button className="btn block guide-close" onClick={close}>
+          <button className="btn block guide-close" type="button" onClick={close}>
             {t('common.close')}
           </button>
         </div>

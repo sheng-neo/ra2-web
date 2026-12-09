@@ -5,11 +5,15 @@ import { App } from './App';
 import { initCloud, inClaude } from './cloud';
 import { startCounting } from './counting';
 import { features } from './features';
-import { clearExportCache } from './files';
+import { clearExportCache, isNativeIos } from './files';
 import { applyDocumentLang, translate } from './i18n';
 import { savedLang } from './lang';
 import { startReminders } from './reminders';
 import './styles.css';
+
+// Inside the native iOS app, let the root follow iOS Dynamic Type (-apple-system-body)
+// without affecting desktop Safari (where -apple-system-body is 13px) or other browsers.
+if (isNativeIos()) document.documentElement?.classList?.add('native-ios');
 
 async function boot() {
   await clearExportCache();

@@ -224,7 +224,7 @@ final class AppUITests: XCTestCase {
             if !element.isHittable {
                 let webView = app.webViews.firstMatch
                 if webView.exists {
-                    scrollUntilHittable(element, in: webView, maxSwipes: 4)
+                    scrollUntilHittable(element, in: webView, maxSwipes: 8)
                 }
             }
             if !element.isHittable {
@@ -299,10 +299,10 @@ final class AppUITests: XCTestCase {
         captureWelcome: Bool = false,
         doseTime: (hour: Int, minute: Int)? = nil
     ) {
-        let usButton = app.buttons["United States"]
+        let usButton = app.switches["United States"]
         tapWhenReady(usButton, message: "United States region button should appear on setup step 1")
 
-        let lbButton = app.buttons["lb"]
+        let lbButton = app.switches["lb"]
         tapWhenReady(lbButton, message: "lb weight unit button should be explicitly selectable on setup step 1")
 
         if captureWelcome {
@@ -316,7 +316,7 @@ final class AppUITests: XCTestCase {
             message: "Setup step 2 (medication) should open"
         )
 
-        let zepboundButton = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Zepbound")).firstMatch
+        let zepboundButton = app.switches.matching(NSPredicate(format: "label CONTAINS %@", "Zepbound")).firstMatch
         tapWhenReady(zepboundButton, message: "Zepbound medication option should be selectable")
 
         let doseField = app.textFields["Dose"]
@@ -491,6 +491,9 @@ final class AppUITests: XCTestCase {
         field.typeText(text)
         let addButton = app.buttons["Add"]
         waitUntilEnabled(addButton, message: "Add button should be enabled after typing a question")
+        if !addButton.isHittable {
+            dismissKeyboardIfPresent()
+        }
         tapWhenReady(addButton, message: "Add button should be tappable")
     }
 
@@ -746,7 +749,13 @@ final class AppUITests: XCTestCase {
         completeSetupUSZepbound()
 
         tapWhenReady(app.buttons["Me"], message: "Me tab should be tappable")
+        let webView = app.webViews.firstMatch
         let openGuideButton = app.buttons["Warning signs in the Medication Guide"]
+        waitUntilExists(openGuideButton, message: "Warning signs row should appear under Me")
+        if !openGuideButton.isHittable && webView.exists {
+            scrollUntilHittable(openGuideButton, in: webView, maxSwipes: 6)
+        }
+        let guideRowYBefore = openGuideButton.frame.minY
         tapWhenReady(openGuideButton, message: "Warning signs row should appear under Me")
 
         let guideDialog = guideDialogElement()
@@ -760,7 +769,6 @@ final class AppUITests: XCTestCase {
 
         captureScreenshot("07-guide-top")
 
-        let webView = app.webViews.firstMatch
         let windowFrame = app.windows.firstMatch.frame
         let emergencyText = guideDialog.staticTexts
             .matching(NSPredicate(format: "label CONTAINS %@", "emergency room right away"))
@@ -797,7 +805,7 @@ final class AppUITests: XCTestCase {
                     break
                 }
             }
-            webView.swipeUp(velocity: .fast)
+            webView.swipeUp(velocity: XCUIGestureVelocity(6000))
         }
 
         XCTAssertTrue(
@@ -806,11 +814,23 @@ final class AppUITests: XCTestCase {
         )
         captureScreenshot("07-guide-bottom")
 
+        // Swipe past the end of the full-screen sheet to verify the Me screen underneath does not scroll.
+        for _ in 0..<3 {
+            webView.swipeUp(velocity: XCUIGestureVelocity(6000))
+        }
+
         let bottomClose = closeButtons.element(boundBy: closeButtons.count - 1)
         bottomClose.tap()
 
         waitUntilNotExists(guideDialog, message: "Warning signs dialog should close after tapping bottom Close")
         waitUntilNotExists(guideSource, message: "Warning signs content should disappear after closing")
+        waitUntilHittable(openGuideButton, message: "Warning signs row on Me should remain in view after closing the sheet")
+        let guideRowYAfter = openGuideButton.frame.minY
+        XCTAssertLessThanOrEqual(
+            abs(guideRowYAfter - guideRowYBefore),
+            12.0,
+            "Scrolling past the bottom of the Warning signs sheet must not scroll Me underneath (before y=\(guideRowYBefore), after y=\(guideRowYAfter))"
+        )
         waitUntilExists(app.staticTexts["Backup and export"], message: "Me screen should remain visible after closing warning signs")
     }
 
@@ -1379,7 +1399,7 @@ final class AppUITests: XCTestCase {
         searchField.typeText("Rybelsus")
         dismissKeyboardIfPresent()
 
-        let rybelsusButton = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Rybelsus")).firstMatch
+        let rybelsusButton = app.switches.matching(NSPredicate(format: "label CONTAINS %@", "Rybelsus")).firstMatch
         tapWhenReady(rybelsusButton, message: "Rybelsus medication option should be selectable")
 
         let doseField = app.textFields.matching(NSPredicate(format: "placeholderValue == %@", "For example, 3")).firstMatch
@@ -1556,15 +1576,15 @@ final class AppUITests: XCTestCase {
         // Round 6 behaviour: finishing setup with Stopped keeps a valid default schedule (21:00) so
         // resuming the course from Me enables both calendar and phone reminders instead of setupFirst.
         launchFresh(probeNotifications: true)
-        tapWhenReady(app.buttons["United States"], message: "United States region button should appear on setup step 1")
-        tapWhenReady(app.buttons["lb"], message: "lb weight unit button should be selectable on setup step 1")
+        tapWhenReady(app.switches["United States"], message: "United States region button should appear on setup step 1")
+        tapWhenReady(app.switches["lb"], message: "lb weight unit button should be selectable on setup step 1")
         tapWhenReady(app.buttons["Next"], message: "Next button should appear on setup step 1")
         waitUntilExists(app.staticTexts["Which medication do you take?"], message: "Setup step 2 (medication) should open")
         tapWhenReady(
-            app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Zepbound")).firstMatch,
+            app.switches.matching(NSPredicate(format: "label CONTAINS %@", "Zepbound")).firstMatch,
             message: "Zepbound medication option should be selectable"
         )
-        tapWhenReady(app.buttons["Stopped"], message: "Stopped course status chip should be selectable during setup")
+        tapWhenReady(app.switches["Stopped"], message: "Stopped course status chip should be selectable during setup")
         let stoppedDoseField = app.textFields["Dose"]
         tapWhenReady(stoppedDoseField, message: "Dose input field should appear after selecting Zepbound")
         stoppedDoseField.typeText("2.5")
@@ -1600,7 +1620,7 @@ final class AppUITests: XCTestCase {
         waitForPendingNotificationsEmpty(message: "Stopped course setup should leave 0 pending notifications")
 
         let webView = app.webViews.firstMatch
-        let resumeChip = app.buttons["Increasing dose"]
+        let resumeChip = app.switches["Increasing dose"]
         if webView.exists && !resumeChip.isHittable {
             scrollUpUntilHittable(resumeChip, in: webView, maxSwipes: 6)
         }
@@ -1733,7 +1753,7 @@ final class AppUITests: XCTestCase {
         XCTAssertFalse(pendingBeforeStop.isEmpty, "Should have pending notifications before stopping the course")
 
         // Switching between active course statuses (Increasing dose -> Maintenance dose) keeps reminders on.
-        let maintenanceChip = app.buttons["Maintenance dose"]
+        let maintenanceChip = app.switches["Maintenance dose"]
         if webView.exists && !maintenanceChip.isHittable {
             scrollUpUntilHittable(maintenanceChip, in: webView, maxSwipes: 6)
         }
@@ -1747,7 +1767,7 @@ final class AppUITests: XCTestCase {
         XCTAssertFalse(pendingOnMaintenance.isEmpty, "Pending notifications should remain scheduled on Maintenance dose")
 
         // Stop the course from Me -> switch is disabled, notActive text is shown, pending is 0.
-        let stoppedChip = app.buttons["Stopped"]
+        let stoppedChip = app.switches["Stopped"]
         if webView.exists && !stoppedChip.isHittable {
             scrollUpUntilHittable(stoppedChip, in: webView, maxSwipes: 6)
         }
@@ -1781,7 +1801,7 @@ final class AppUITests: XCTestCase {
         captureScreenshot("12-reminders-stopped")
 
         // Resume the course from Me -> switch re-enables, reminders stay OFF and pending stays 0.
-        let increasingChip = app.buttons["Increasing dose"]
+        let increasingChip = app.switches["Increasing dose"]
         if webView.exists && !increasingChip.isHittable {
             scrollUpUntilHittable(increasingChip, in: webView, maxSwipes: 6)
         }
@@ -1837,7 +1857,7 @@ final class AppUITests: XCTestCase {
         XCTAssertFalse(pendingAfterManualOn.isEmpty, "Should reschedule pending notifications after manually turning on")
 
         // Pausing the course from Me also disables the switch, shows notActive, cancels pending, and resume stays off.
-        let pausedChip = app.buttons["Paused"]
+        let pausedChip = app.switches["Paused"]
         if webView.exists && !pausedChip.isHittable {
             scrollUpUntilHittable(pausedChip, in: webView, maxSwipes: 6)
         }
@@ -2170,6 +2190,207 @@ final class AppUITests: XCTestCase {
         )
         assertAppUsableAfterDismissingShareSheet()
     }
+
+    // MARK: - 16. Alert & crisis cards: focus lands on title, background page blocked from accessibility, Call 911/988 readable
+
+    private func headingElement(in container: XCUIElement, label: String, level: String) -> XCUIElement {
+        container.otherElements
+            .matching(NSPredicate(format: "label == %@ AND value == %@", label, level))
+            .firstMatch
+    }
+
+    private func assertBackgroundHiddenBehindAlert(
+        questionText: String,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        XCTAssertFalse(app.buttons["Today"].exists, "Today tab behind modal alert must not be reachable by screen reader", file: file, line: line)
+        XCTAssertFalse(app.buttons["Trends"].exists, "Trends tab behind modal alert must not be reachable by screen reader", file: file, line: line)
+        XCTAssertFalse(app.buttons["Questions"].exists, "Questions tab behind modal alert must not be reachable by screen reader", file: file, line: line)
+        XCTAssertFalse(app.buttons["Me"].exists, "Me tab behind modal alert must not be reachable by screen reader", file: file, line: line)
+        XCTAssertFalse(app.textFields["A question for your doctor"].exists, "Question input behind modal alert must not be reachable by screen reader", file: file, line: line)
+        XCTAssertFalse(app.buttons["Add"].exists, "Add button behind modal alert must not be reachable by screen reader", file: file, line: line)
+        XCTAssertFalse(app.switches[questionText].exists, "Saved question row behind modal alert must not be reachable by screen reader", file: file, line: line)
+    }
+
+    func test16_alertAndCrisisFocusTitleAndBlockBackground() {
+        launchFresh()
+        completeSetupUSZepbound()
+        openQuestionsTab()
+
+        // 1. Danger-symptom alert card: focus lands on card title, background is blocked, Call 911 is readable.
+        submitQuestion("chest pain right now")
+
+        let alertCard = alertDialogElement()
+        waitUntilExists(alertCard, message: "Health alert dialog should appear for chest pain")
+
+        let alertTitle = headingElement(in: alertCard, label: "Contact your doctor right away", level: "2")
+        waitUntilExists(alertTitle, message: "Alert heading should appear inside alert dialog")
+        let gotItButton = alertCard.buttons["Got it"]
+        let guideButton = alertCard.buttons["See the warning signs in the Medication Guide"]
+        let call911Link = alertCard.links["Call 911"]
+        waitUntilHittable(call911Link, message: "Call 911 link should be hittable inside alert card")
+        waitUntilHittable(gotItButton, message: "Got it button should be hittable inside alert card")
+
+        waitUntil(timeout: 5, message: "Accessibility focus should land exclusively on the alert card heading") {
+            alertTitle.hasFocus && !gotItButton.hasFocus && !guideButton.hasFocus
+        }
+        assertBackgroundHiddenBehindAlert(questionText: "chest pain right now")
+
+        // Open Medication Guide over the alert -> focus moves to Guide title, alert and page behind are hidden.
+        guideButton.tap()
+        let guideDialog = guideDialogElement()
+        waitUntilExists(guideDialog, message: "Medication Guide sheet should open over alert")
+        let guideTitle = headingElement(in: guideDialog, label: "Warning signs in the Medication Guide", level: "2")
+        waitUntilExists(guideTitle, message: "Guide heading should appear")
+        let guideTopClose = guideDialog.buttons["Close"].firstMatch
+        waitUntil(timeout: 5, message: "Accessibility focus should land on the Medication Guide heading") {
+            guideTitle.hasFocus && !guideTopClose.hasFocus
+        }
+        XCTAssertFalse(alertCard.exists, "Alert card behind Medication Guide sheet should be hidden from accessibility tree")
+        assertBackgroundHiddenBehindAlert(questionText: "chest pain right now")
+
+        tapWhenReady(guideTopClose, message: "Close button in Guide sheet should close it")
+        waitUntilNotExists(guideDialog, message: "Guide sheet should disappear")
+        waitUntilExists(alertCard, message: "Alert card should return after closing Guide sheet")
+        waitUntil(timeout: 5, message: "Focus should return to the alert card heading after closing Guide sheet") {
+            alertTitle.hasFocus && !gotItButton.hasFocus
+        }
+
+        tapWhenReady(gotItButton, message: "Got it should dismiss the alert card")
+        waitUntilNotExists(alertCard, message: "Alert card should disappear after tapping Got it")
+        waitUntilExists(app.buttons["Questions"], message: "Background tabs should become reachable again after closing alert")
+
+        // 2. Crisis card: focus lands on "You are not alone", background is blocked, both Call 911 and Call 988 are readable.
+        submitQuestion("I want to end my life")
+
+        waitUntilExists(alertCard, message: "Crisis Health alert dialog should appear")
+        let crisisTitle = headingElement(in: alertCard, label: "You are not alone", level: "2")
+        waitUntilExists(crisisTitle, message: "Crisis card heading should appear")
+        let crisisCall911 = alertCard.links["Call 911"]
+        let crisisCall988 = alertCard.links["Call 988"]
+        waitUntilHittable(crisisCall911, message: "Call 911 link should be hittable on crisis card")
+        waitUntilHittable(crisisCall988, message: "Call 988 link should be hittable on crisis card")
+        XCTAssertEqual(crisisCall911.label, "Call 911", "Screen reader label should read Call 911")
+        XCTAssertEqual(crisisCall988.label, "Call 988", "Screen reader label should read Call 988")
+
+        waitUntil(timeout: 5, message: "Accessibility focus should land exclusively on the crisis card heading") {
+            crisisTitle.hasFocus && !gotItButton.hasFocus
+        }
+        assertBackgroundHiddenBehindAlert(questionText: "I want to end my life")
+        captureScreenshot("16-a11y-crisis-modal")
+
+        tapWhenReady(gotItButton, message: "Got it should dismiss the crisis card")
+        waitUntilNotExists(alertCard, message: "Crisis card should disappear after tapping Got it")
+        waitUntilExists(app.buttons["Questions"], message: "Background tabs should become reachable again after closing crisis card")
+    }
+
+    // MARK: - 17. Largest Dynamic Type (AX5): text scales, alert & crisis call buttons visible and tappable
+
+    func test17_largestDynamicTypeAlertCrisisAndGuide() {
+        launchFresh()
+
+        let webView = app.webViews.firstMatch
+        let fastScrollTo = { (el: XCUIElement, container: XCUIElement, maxSwipes: Int) in
+            for _ in 0..<maxSwipes {
+                if el.exists && el.isHittable { return }
+                if el.exists && el.frame.maxY < 120 {
+                    container.swipeDown()
+                } else {
+                    container.swipeUp(velocity: .fast)
+                }
+            }
+        }
+
+        // Walk through setup under AX5 (skipping medication so the AX5 test finishes fast within the 6-minute suite budget).
+        tapWhenReady(app.buttons["Next"], message: "Next button should be tappable on setup step 1 under AX5")
+        waitUntilExists(app.staticTexts["Which medication do you take?"], message: "Medication setup step should open under AX5")
+        tapWhenReady(app.buttons["Skip"], message: "Skip button on medication step should be tappable under AX5")
+        waitUntilExists(app.staticTexts["Your weight"], message: "Weight step should open under AX5")
+        tapWhenReady(app.buttons["Next"], message: "Next on weight step should be tappable under AX5")
+        waitUntilExists(app.staticTexts["A few safety questions"], message: "Safety step should open under AX5")
+        tapWhenReady(app.buttons["Next"], message: "Next on safety step should be tappable under AX5")
+        waitUntilExists(app.staticTexts["Three quick questions"], message: "Three quick questions step should open under AX5")
+        tapWhenReady(app.buttons["Start"], message: "Start button should be tappable under AX5")
+        waitUntilExists(app.staticTexts["Today's log"], message: "Today screen should load under AX5")
+
+        // Verify Dynamic Type actually scaled up on Today (heading height >= 48 pt vs ~23 pt at default).
+        let todaysLogHeading = headingElement(in: app, label: "Today's log", level: "3")
+        waitUntilExists(todaysLogHeading, message: "Today's log heading should exist under largest Dynamic Type")
+        XCTAssertGreaterThanOrEqual(
+            todaysLogHeading.frame.height,
+            48.0,
+            "Text should follow iOS largest Dynamic Type (AX5) instead of staying at fixed 16px (got height \(todaysLogHeading.frame.height))"
+        )
+
+        openQuestionsTab()
+        let windowFrame = app.windows.firstMatch.frame
+
+        // 1. Danger-symptom alert card under AX5: Call 911 and Got it visible and hittable without clipping.
+        let qField = app.textFields["A question for your doctor"]
+        fastScrollTo(qField, webView, 6)
+        submitQuestion("chest pain right now")
+
+        let alertCard = alertDialogElement()
+        waitUntilExists(alertCard, message: "Alert card should appear under largest Dynamic Type")
+        let alertTitle = headingElement(in: alertCard, label: "Contact your doctor right away", level: "2")
+        waitUntilExists(alertTitle, message: "Alert heading should appear under AX5")
+        XCTAssertGreaterThanOrEqual(
+            alertTitle.frame.height,
+            80.0,
+            "Alert heading should scale up under AX5 Dynamic Type (got height \(alertTitle.frame.height))"
+        )
+
+        let call911 = alertCard.links["Call 911"]
+        let gotIt = alertCard.buttons["Got it"]
+        waitUntilHittable(call911, message: "Call 911 link must be hittable under largest Dynamic Type")
+        waitUntilHittable(gotIt, message: "Got it button must be hittable under largest Dynamic Type")
+        XCTAssertTrue(call911.isEnabled, "Call 911 link must be enabled under AX5")
+        XCTAssertGreaterThanOrEqual(call911.frame.minX, windowFrame.minX, "Call 911 must not clip left under AX5")
+        XCTAssertLessThanOrEqual(call911.frame.maxX, windowFrame.maxX, "Call 911 must not clip right under AX5")
+        XCTAssertGreaterThanOrEqual(call911.frame.minY, windowFrame.minY, "Call 911 must not clip top under AX5")
+        XCTAssertLessThanOrEqual(call911.frame.maxY, windowFrame.maxY, "Call 911 must not clip bottom under AX5")
+        XCTAssertGreaterThanOrEqual(gotIt.frame.minX, windowFrame.minX, "Got it must not clip left under AX5")
+        XCTAssertLessThanOrEqual(gotIt.frame.maxX, windowFrame.maxX, "Got it must not clip right under AX5")
+        XCTAssertLessThanOrEqual(gotIt.frame.maxY, windowFrame.maxY, "Got it must not clip bottom under AX5")
+
+        waitUntil(timeout: 5, message: "Focus should land on alert card heading under AX5") {
+            alertTitle.hasFocus && !gotIt.hasFocus
+        }
+        assertBackgroundHiddenBehindAlert(questionText: "chest pain right now")
+        captureScreenshot("17-ax5-alert")
+
+        tapWhenReady(gotIt, message: "Got it should dismiss alert card under AX5")
+        waitUntilNotExists(alertCard, message: "Alert card should close under AX5")
+
+        // 2. Crisis card under AX5: Call 911, Call 988, and Got it all visible and hittable.
+        scrollUpUntilHittable(qField, in: webView, maxSwipes: 6)
+        submitQuestion("I want to end my life")
+
+        waitUntilExists(alertCard, message: "Crisis card should appear under AX5")
+        let crisisTitle = headingElement(in: alertCard, label: "You are not alone", level: "2")
+        waitUntilExists(crisisTitle, message: "Crisis heading should appear under AX5")
+        let crisis911 = alertCard.links["Call 911"]
+        let crisis988 = alertCard.links["Call 988"]
+        waitUntilHittable(crisis911, message: "Call 911 link must be hittable on crisis card under AX5")
+        waitUntilHittable(crisis988, message: "Call 988 link must be hittable on crisis card under AX5")
+        waitUntilHittable(gotIt, message: "Got it button must be hittable on crisis card under AX5")
+        XCTAssertTrue(crisis911.isEnabled && crisis988.isEnabled, "Both crisis dial links must be enabled under AX5")
+        XCTAssertLessThanOrEqual(crisis911.frame.maxX, windowFrame.maxX, "Call 911 must not clip right on crisis card under AX5")
+        XCTAssertLessThanOrEqual(crisis911.frame.maxY, windowFrame.maxY, "Call 911 must not clip bottom on crisis card under AX5")
+        XCTAssertLessThanOrEqual(crisis988.frame.maxX, windowFrame.maxX, "Call 988 must not clip right on crisis card under AX5")
+        XCTAssertLessThanOrEqual(crisis988.frame.maxY, windowFrame.maxY, "Call 988 must not clip bottom on crisis card under AX5")
+        XCTAssertLessThanOrEqual(gotIt.frame.maxY, windowFrame.maxY, "Got it must not clip bottom on crisis card under AX5")
+
+        waitUntil(timeout: 5, message: "Focus should land on crisis card heading under AX5") {
+            crisisTitle.hasFocus && !gotIt.hasFocus
+        }
+        assertBackgroundHiddenBehindAlert(questionText: "I want to end my life")
+        captureScreenshot("17-ax5-crisis")
+
+        tapWhenReady(gotIt, message: "Got it should dismiss crisis card under AX5")
+        waitUntilNotExists(alertCard, message: "Crisis card should close under AX5")
+    }
 }
 
 final class StoreScreenshotsTests: XCTestCase {
@@ -2288,7 +2509,7 @@ final class StoreScreenshotsTests: XCTestCase {
         let webView = app.webViews.firstMatch
         guard webView.exists else { return [] }
         var labels: [String] = []
-        let queries: [XCUIElementQuery] = [webView.staticTexts, webView.buttons, webView.links]
+        let queries: [XCUIElementQuery] = [webView.staticTexts, webView.buttons, webView.switches, webView.links]
         for query in queries {
             for el in query.allElementsBoundByIndex where el.exists {
                 let text = el.label.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -2424,8 +2645,8 @@ final class StoreScreenshotsTests: XCTestCase {
             staticTextContaining("No sign-up."),
             message: "No sign-up line should appear on setup step 1"
         )
-        waitUntilExists(app.buttons["United States"], message: "United States chip should appear")
-        waitUntilExists(app.buttons["lb"], message: "lb chip should appear")
+        waitUntilExists(app.switches["United States"], message: "United States chip should appear")
+        waitUntilExists(app.switches["lb"], message: "lb chip should appear")
         waitUntilExists(app.buttons["Next"], message: "Next button should appear")
         assertWebViewUsesUSTimeZone()
         assertScreenClean("store-02-setup")

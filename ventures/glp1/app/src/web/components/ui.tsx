@@ -1,16 +1,29 @@
-import type { ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { useT } from '../i18n';
-import { setUi, useUi } from '../store';
+import { useModalFocus, useScrollLock } from '../modal';
+import { adjustLocalSheets, setUi, useUi } from '../store';
 
 export function Sheet({ open, title, onClose, children }: { open: boolean; title: string; onClose: () => void; children: ReactNode }) {
   const t = useT();
+  const sheetRef = useRef<HTMLDivElement>(null);
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    adjustLocalSheets(1);
+    return () => adjustLocalSheets(-1);
+  }, [open]);
+  useScrollLock(open);
+  useModalFocus(open, sheetRef, titleRef, { onEscape: onClose, respectExistingFocus: true });
   if (!open) return null;
-  return (
+  const content = (
     <div className="sheet-backdrop" onClick={onClose}>
-      <div className="sheet" role="dialog" aria-label={title} onClick={(e) => e.stopPropagation()}>
+      <div ref={sheetRef} className="sheet" role="dialog" aria-modal="true" aria-label={title} onClick={(e) => e.stopPropagation()}>
         <div className="sheet-head">
-          <h2>{title}</h2>
-          <button className="icon-btn" aria-label={t('common.close')} onClick={onClose}>
+          <h2 ref={titleRef} tabIndex={-1}>
+            {title}
+          </h2>
+          <button type="button" className="icon-btn" aria-label={t('common.close')} onClick={onClose}>
             ✕
           </button>
         </div>
@@ -18,24 +31,30 @@ export function Sheet({ open, title, onClose, children }: { open: boolean; title
       </div>
     </div>
   );
+  const host = typeof document !== 'undefined' ? document.getElementById('modal-host') : null;
+  return host ? createPortal(content, host) : content;
 }
 
 export function Toast() {
   const { toast } = useUi();
   const t = useT();
-  if (!toast) return null;
   return (
-    <div className="toast" role="status">
-      <span>{t.ref(toast.msg)}</span>
-      {toast.undo && (
-        <button
-          onClick={() => {
-            toast.undo!();
-            setUi({ toast: null });
-          }}
-        >
-          {t('common.undo')}
-        </button>
+    <div className="toast-live" role="status" aria-live="polite" aria-atomic="true">
+      {toast && (
+        <div className="toast">
+          <span>{t.ref(toast.msg)}</span>
+          {toast.undo && (
+            <button
+              type="button"
+              onClick={() => {
+                toast.undo!();
+                setUi({ toast: null });
+              }}
+            >
+              {t('common.undo')}
+            </button>
+          )}
+        </div>
       )}
     </div>
   );
@@ -49,7 +68,7 @@ export function Chips<T extends string | number>({ options, value, onChange }: {
   return (
     <div className="chips">
       {options.map((o) => (
-        <button key={String(o.value)} className={`chip ${o.value === value ? 'on' : ''}`} onClick={() => onChange(o.value)} type="button">
+        <button key={String(o.value)} className={`chip ${o.value === value ? 'on' : ''}`} onClick={() => onChange(o.value)} type="button" aria-pressed={o.value === value}>
           {o.label}
         </button>
       ))}

@@ -17,6 +17,7 @@ const derivedData = join(iosDir, 'DerivedData');
 const resultBundle = join(derivedData, 'TestResults.xcresult');
 const resultBundleMain = join(derivedData, 'TestResults-main.xcresult');
 const resultBundleDeny = join(derivedData, 'TestResults-deny.xcresult');
+const resultBundleDynamicType = join(derivedData, 'TestResults-ax5.xcresult');
 const attachmentsTmp = join(derivedData, 'TestResultAttachments');
 const shotsDir = join(iosDir, 'test-shots');
 
@@ -39,14 +40,20 @@ const EXPECTED_TESTS = [
   { scenario: '13', name: 'test13_exportBackupOpensShareSheetAndDismisses' },
   { scenario: '14', name: 'test14_exportCsvOpensShareSheetAndDismisses' },
   { scenario: '15', name: 'test15_exportCalendarOpensShareSheetAndDismisses' },
+  { scenario: '16', name: 'test16_alertAndCrisisFocusTitleAndBlockBackground' },
+  { scenario: '17', name: 'test17_largestDynamicTypeAlertCrisisAndGuide' },
 ];
 
 const BATCH_DENY_NAMES = new Set(['test11_phoneRemindersDenyShowsDeniedAndStaysOff']);
+const BATCH_AX5_NAMES = new Set(['test17_largestDynamicTypeAlertCrisisAndGuide']);
 const BATCH_MAIN_TESTS = EXPECTED_TESTS
-  .filter((t) => !BATCH_DENY_NAMES.has(t.name))
+  .filter((t) => !BATCH_DENY_NAMES.has(t.name) && !BATCH_AX5_NAMES.has(t.name))
   .map((t) => `AppUITests/AppUITests/${t.name}`);
 const BATCH_DENY_TESTS = EXPECTED_TESTS
   .filter((t) => BATCH_DENY_NAMES.has(t.name))
+  .map((t) => `AppUITests/AppUITests/${t.name}`);
+const BATCH_AX5_TESTS = EXPECTED_TESTS
+  .filter((t) => BATCH_AX5_NAMES.has(t.name))
   .map((t) => `AppUITests/AppUITests/${t.name}`);
 
 function fail(msg) {
@@ -212,9 +219,22 @@ function writeSimKeyboardAutoMinimize(udid, value) {
   );
 }
 
+function readSimContentSize(udid) {
+  const res = spawnSync('xcrun', ['simctl', 'ui', udid, 'content_size'], { encoding: 'utf8', cwd: appRoot });
+  if (res.status !== 0) return null;
+  const val = (res.stdout || '').trim();
+  return val && val !== 'unknown' && val !== 'unsupported' ? val : null;
+}
+
+function writeSimContentSize(udid, value) {
+  if (!value) return;
+  spawnSync('xcrun', ['simctl', 'ui', udid, 'content_size', value], { stdio: 'ignore', cwd: appRoot });
+}
+
 rmSync(resultBundle, { recursive: true, force: true });
 rmSync(resultBundleMain, { recursive: true, force: true });
 rmSync(resultBundleDeny, { recursive: true, force: true });
+rmSync(resultBundleDynamicType, { recursive: true, force: true });
 rmSync(attachmentsTmp, { recursive: true, force: true });
 rmSync(shotsDir, { recursive: true, force: true });
 mkdirSync(shotsDir, { recursive: true });
@@ -245,9 +265,11 @@ const commonXcodeArgs = [
 ];
 
 const previousAutoMinimize = readSimKeyboardAutoMinimize(sim.udid);
+const previousContentSize = readSimContentSize(sim.udid);
 let buildStatus = 0;
 let mainRunStatus = 0;
 let denyRunStatus = 0;
+let ax5RunStatus = 0;
 let elapsedSec = '0.0';
 const startedAt = Date.now();
 try {
@@ -260,7 +282,7 @@ try {
   buildStatus = buildRun.status ?? 1;
 
   if (buildStatus === 0) {
-    // Batch 1 (tests 01..10, 12): fresh notification authorization state so test09 sees the system prompt.
+    // Batch 1 (tests 01..10, 12..17): fresh notification authorization state so test09 sees the system prompt.
     resetUITestBundlePermissions(sim.udid);
     const mainRun = spawnSync(
       'xcodebuild',
@@ -289,10 +311,26 @@ try {
       { stdio: 'inherit', cwd: appRoot },
     );
     denyRunStatus = denyRun.status ?? 1;
+
+    // Batch 3 (test 18): largest accessibility Dynamic Type (AX5), restored immediately in finally.
+    writeSimContentSize(sim.udid, 'accessibility-extra-extra-extra-large');
+    const ax5Run = spawnSync(
+      'xcodebuild',
+      [
+        ...commonXcodeArgs,
+        '-resultBundlePath',
+        resultBundleDynamicType,
+        ...BATCH_AX5_TESTS.map((id) => `-only-testing:${id}`),
+        'test-without-building',
+      ],
+      { stdio: 'inherit', cwd: appRoot },
+    );
+    ax5RunStatus = ax5Run.status ?? 1;
   }
 
   elapsedSec = ((Date.now() - startedAt) / 1000).toFixed(1);
 } finally {
+  writeSimContentSize(sim.udid, previousContentSize || 'large');
   writeSimKeyboardAutoMinimize(sim.udid, previousAutoMinimize);
 }
 
@@ -300,8 +338,8 @@ if (buildStatus !== 0) {
   process.exit(buildStatus);
 }
 
-const existingBundles = [resultBundleMain, resultBundleDeny].filter((p) => existsSync(p));
-if (existingBundles.length === 2) {
+const existingBundles = [resultBundleMain, resultBundleDeny, resultBundleDynamicType].filter((p) => existsSync(p));
+if (existingBundles.length >= 2) {
   const mergeRes = spawnSync(
     'xcrun',
     ['xcresulttool', 'merge', ...existingBundles, '--output-path', resultBundle],
@@ -314,7 +352,7 @@ if (existingBundles.length === 2) {
   cpSync(existingBundles[0], resultBundle, { recursive: true });
 }
 
-const testRun = { status: mainRunStatus !== 0 ? mainRunStatus : denyRunStatus };
+const testRun = { status: mainRunStatus !== 0 ? mainRunStatus : denyRunStatus !== 0 ? denyRunStatus : ax5RunStatus };
 
 function cleanScreenshotName(suggestedName, exportedFileName) {
   const ext = extname(exportedFileName || suggestedName) || '.png';

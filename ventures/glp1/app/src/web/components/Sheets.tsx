@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { brandNumbers, doseUnitLabel, drugById, maxDoseLabelName, regimenBrand, regimenLabel, type DoseUnit } from '../../core/catalog';
 import { doseCheckApplies, fastingMinutes } from '../../core/features';
 import { FOODS, foodName, foodUnit } from '../../core/foods';
@@ -69,28 +69,33 @@ export function DoseForm({ profile, d, draft, onDone }: { profile: Profile; d: D
     onDone();
   };
 
+  const siteLabelId = useId();
   return (
     <div className="form">
       <p className="muted">{regimenLabel(reg, profile.region, lang)}</p>
       <label>
         {t('dose.amount')}
         <input inputMode="decimal" value={amount} onChange={(e) => (setAmount(e.target.value), setOverMax(false))} aria-label={t('dose.amount')} />
-        <Chips options={(['mg', 'units', 'mL', 'clicks'] as DoseUnit[]).map((u) => ({ value: u, label: doseUnitLabel(u, lang) }))} value={unit} onChange={(u) => (setUnit(u), setOverMax(false))} />
       </label>
+      <div role="group" aria-label={t('dose.amount')}>
+        <Chips options={(['mg', 'units', 'mL', 'clicks'] as DoseUnit[]).map((u) => ({ value: u, label: doseUnitLabel(u, lang) }))} value={unit} onChange={(u) => (setUnit(u), setOverMax(false))} />
+      </div>
       {unit !== 'mg' && <p className="fine">{t('dose.unitNote')}</p>}
       {!oral && (
-        <label>
-          {t('dose.site')} <span className="muted">{t('dose.siteSuggested', { site: siteLabel(d.nextSite, lang) })}</span>
+        <div className="field" role="group" aria-labelledby={siteLabelId}>
+          <div id={siteLabelId}>
+            {t('dose.site')} <span className="muted">{t('dose.siteSuggested', { site: siteLabel(d.nextSite, lang) })}</span>
+          </div>
           <Chips options={SITES.map((s) => ({ value: s, label: siteLabel(s, lang) }))} value={site} onChange={setSite} />
-        </label>
+        </div>
       )}
       <label>
         {t('dose.time')}
         <input type="datetime-local" value={when} onChange={(e) => setWhen(e.target.value)} />
       </label>
       {/* The largest dose comes from the catalog and only guards against a typing slip. The line names the US brand whose label it is from. */}
-      {overMax && <p className="warn">{t('dose.overMax.form', { amount: String(n), unit, max: String(brandNumbers(drug, brand).maxMg), name: maxDoseLabelName(drug, lang, brand) })}</p>}
-      <button className="btn primary block" disabled={!valid} onClick={() => void save()}>
+      {overMax && <p className="warn" role="alert">{t('dose.overMax.form', { amount: String(n), unit, max: String(brandNumbers(drug, brand).maxMg), name: maxDoseLabelName(drug, lang, brand) })}</p>}
+      <button type="button" className="btn primary block" disabled={!valid} onClick={() => void save()}>
         {overMax ? t('dose.confirmSure') : t('common.confirm')}
       </button>
       {fasting !== null && <p className="fine">{t('dose.fasting', { minutes: fasting })}</p>}
@@ -195,8 +200,8 @@ function FoodSheet() {
         </div>
         <p className="muted">{t('food.orOwn')}</p>
         <div className="row">
-          <input placeholder={t('food.what')} value={name} onChange={(e) => setName(e.target.value)} />
-          <input placeholder={t('food.grams')} inputMode="decimal" value={grams} onChange={(e) => setGrams(e.target.value)} style={{ maxWidth: lang === 'en' ? '6.875em' : 110 }} />
+          <input placeholder={t('food.what')} aria-label={t('food.what')} value={name} onChange={(e) => setName(e.target.value)} />
+          <input placeholder={t('food.grams')} aria-label={t('food.grams')} inputMode="decimal" value={grams} onChange={(e) => setGrams(e.target.value)} style={{ maxWidth: lang === 'en' ? '6.875em' : 110 }} />
         </div>
         <button className="btn primary block" disabled={!name.trim() || !(g >= 0 && g < 300) || grams === ''} onClick={() => void addFood({ text: name.trim(), proteinG: g }, 'manual').then(close)}>
           {t('common.logIt')}

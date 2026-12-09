@@ -51,7 +51,7 @@ export function Trends({ profile, d, rec, now }: { profile: Profile; d: Derived;
           <Curve points={d.curve} nowMs={now} doseTimes={doses.map((x) => x.occurredAt)} height={150} />
           <p className="fine">{t('trends.curve.note')}</p>
           {methodNote && (
-            <button className="link" onClick={() => setMethod(!method)}>
+            <button type="button" className="link" aria-expanded={method} onClick={() => setMethod(!method)}>
               {t('trends.method.link')}
             </button>
           )}

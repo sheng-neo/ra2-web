@@ -710,7 +710,7 @@ describe('launch build: the three optional setup questions', () => {
     expect(page.match(/class="chip[ "]/g)).toHaveLength(15);
     // Only the given answer is marked. Nothing is chosen in advance.
     expect(page.match(/class="chip on"/g)).toHaveLength(1);
-    expect(page).toContain('<button class="chip on" type="button">1 to 3 months</button>');
+    expect(page).toContain('<button class="chip on" type="button" aria-pressed="true">1 to 3 months</button>');
     expect(copyProblems(text)).toEqual([]);
   });
 

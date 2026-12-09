@@ -15,6 +15,7 @@ import { Trends } from './screens/Trends';
 import { updateProfile } from './actions';
 import { features } from './features';
 import { I18nProvider, translate, useT } from './i18n';
+import { useUi } from './store';
 import { useDerived, useNow, useProfile, useRecords } from './useData';
 
 const TABS = ['today', 'trends', 'ask', 'me'] as const;
@@ -47,6 +48,9 @@ function Main({ profile }: { profile: Profile }) {
   const now = useNow();
   const rec = useRecords();
   const d = useDerived(profile, rec, now);
+  const { triage, sheet, coping, guide, localSheets } = useUi();
+  const hasModal = Boolean(triage || sheet || coping || guide || localSheets > 0);
+  const sheetObscured = Boolean(triage || guide);
 
   useEffect(() => {
     document.documentElement.classList.toggle('large', profile.largeText);
@@ -54,25 +58,30 @@ function Main({ profile }: { profile: Profile }) {
 
   return (
     <div className="app" lang={htmlLang(t.lang)}>
-      <main>
-        {tab === 'today' && <Today profile={profile} d={d} now={now} onOpenTrends={() => setTab('trends')} onOpenMe={() => setTab('me')} />}
-        {tab === 'trends' && <Trends profile={profile} d={d} rec={rec} now={now} />}
-        {tab === 'ask' && <Ask profile={profile} />}
-        {tab === 'me' && <Me profile={profile} d={d} onRedoSetup={() => void updateProfile({ onboardedAt: null })} />}
-      </main>
-      {/* On the third tab the dock is the note box for typing a question. Without the note box it has no use there. */}
-      {(tab === 'today' || (tab === 'ask' && features.freeTextNote)) && <InputBar profile={profile} d={d} />}
-      <nav className="tabs">
-        {TABS.map((id) => (
-          <button key={id} className={tab === id ? 'on' : ''} onClick={() => setTab(id)}>
-            {t(id === 'ask' ? `tab.${thirdTab(features)}` : `tab.${id}`)}
-          </button>
-        ))}
-      </nav>
-      <Sheets profile={profile} d={d} />
+      <div className="app-content" aria-hidden={hasModal || undefined} inert={hasModal || undefined}>
+        <main>
+          {tab === 'today' && <Today profile={profile} d={d} now={now} onOpenTrends={() => setTab('trends')} onOpenMe={() => setTab('me')} />}
+          {tab === 'trends' && <Trends profile={profile} d={d} rec={rec} now={now} />}
+          {tab === 'ask' && <Ask profile={profile} />}
+          {tab === 'me' && <Me profile={profile} d={d} onRedoSetup={() => void updateProfile({ onboardedAt: null })} />}
+        </main>
+        {/* On the third tab the dock is the note box for typing a question. Without the note box it has no use there. */}
+        {(tab === 'today' || (tab === 'ask' && features.freeTextNote)) && <InputBar profile={profile} d={d} />}
+        <nav className="tabs">
+          {TABS.map((id) => (
+            <button key={id} type="button" className={tab === id ? 'on' : ''} aria-current={tab === id ? 'page' : undefined} onClick={() => setTab(id)}>
+              {t(id === 'ask' ? `tab.${thirdTab(features)}` : `tab.${id}`)}
+            </button>
+          ))}
+        </nav>
+        <Toast />
+      </div>
+      <div className="sheets-layer" aria-hidden={sheetObscured || undefined} inert={sheetObscured || undefined}>
+        <Sheets profile={profile} d={d} />
+        <div id="modal-host" />
+      </div>
       <TriageModal profile={profile} />
       {features.guideWarningSigns && <GuideSheet profile={profile} />}
-      <Toast />
     </div>
   );
 }

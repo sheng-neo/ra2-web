@@ -28,7 +28,7 @@ function AskScreen() {
       <p className="muted pad">{t('ask.intro')}</p>
       {copingCards(t.lang).map((c) => (
         <Card key={c.id}>
-          <button className="card-btn row between" onClick={() => setOpen(open === c.id ? null : c.id)}>
+          <button type="button" className="card-btn row between" aria-expanded={open === c.id} onClick={() => setOpen(open === c.id ? null : c.id)}>
             <h3>{c.title}</h3>
             <span className="muted">{open === c.id ? t('ask.hide') : t('ask.show')}</span>
           </button>
@@ -88,7 +88,7 @@ function QuestionList({ empty }: { empty: string }) {
             <input type="checkbox" checked={q.asked} onChange={(e) => void db.questions.update(q.id, { asked: e.target.checked, updatedAt: Date.now() })} />
             <span className={q.asked ? 'done' : ''}>{q.text}</span>
           </label>
-          <button className="icon-btn small" aria-label={t('common.delete')} onClick={() => void deleteRecord('questions', q.id)}>
+          <button type="button" className="icon-btn small" aria-label={t('log.delete', { item: q.text })} onClick={() => void deleteRecord('questions', q.id)}>
             ✕
           </button>
         </li>

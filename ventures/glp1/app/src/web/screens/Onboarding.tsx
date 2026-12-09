@@ -158,6 +158,19 @@ function Setup({ existing, onStartOver }: { existing: Profile | null; onStartOve
   const stepIds = setupSteps(features, countingOn && !countsAsked);
   const saving = useRef(false);
 
+  const stepWrapRef = useRef<HTMLDivElement>(null);
+  const prevStep = useRef(step);
+  useEffect(() => {
+    if (prevStep.current === step) return;
+    prevStep.current = step;
+    if (typeof window !== 'undefined') window.scrollTo(0, 0);
+    const heading = stepWrapRef.current?.querySelector<HTMLElement>('h1');
+    if (heading) {
+      heading.tabIndex = -1;
+      heading.focus({ preventScroll: true });
+    }
+  }, [step]);
+
   const pickLang = (next: Lang) => {
     setLang(next);
     if (existing) return; // a saved profile keeps its unit
@@ -330,10 +343,10 @@ function Setup({ existing, onStartOver }: { existing: Profile | null; onStartOve
   const medicationStep = (
     <div key="1">
       <h1>{t('onb.drug.title')}</h1>
-      <input placeholder={t('onb.drug.search')} value={q} onChange={(e) => setQ(e.target.value)} />
+      <input placeholder={t('onb.drug.search')} aria-label={t('onb.drug.search')} value={q} onChange={(e) => setQ(e.target.value)} />
       <div className="list">
         {rows.map((o) => (
-          <button key={`${o.drugId}:${o.brand ?? ''}`} className={`list-item ${isPicked(o) ? 'on' : ''}`} onClick={() => pickDrug(o)}>
+          <button key={`${o.drugId}:${o.brand ?? ''}`} type="button" className={`list-item ${isPicked(o) ? 'on' : ''}`} aria-pressed={isPicked(o)} onClick={() => pickDrug(o)}>
             {brandOptionLabel(o, region, lang)}
             <span className="muted">{drugFormText(o.entry, lang)}</span>
           </button>
@@ -443,8 +456,8 @@ function Setup({ existing, onStartOver }: { existing: Profile | null; onStartOve
           {t(`onb.safety.${key}`)}
         </label>
       ))}
-      {safety.pregnancy && <p className="warn">{t('onb.safety.pregnancyWarn')}</p>}
-      {safety.kidneyOrLiver && <p className="warn">{t('onb.safety.kidneyWarn')}</p>}
+      {safety.pregnancy && <p className="warn" role="status">{t('onb.safety.pregnancyWarn')}</p>}
+      {safety.kidneyOrLiver && <p className="warn" role="status">{t('onb.safety.kidneyWarn')}</p>}
     </div>
   );
   const aiStep = (
@@ -502,7 +515,7 @@ function Setup({ existing, onStartOver }: { existing: Profile | null; onStartOve
   return (
     <I18nProvider lang={lang}>
       {/* With the typing check in the bar, the bar is taller: the page gets more room at the bottom so its last fields can still be scrolled into view. */}
-      <div className={onMedication && drug && overMax ? 'onboarding with-note' : 'onboarding'} lang={htmlLang(lang)}>
+      <div ref={stepWrapRef} className={onMedication && drug && overMax ? 'onboarding with-note' : 'onboarding'} lang={htmlLang(lang)}>
         <div className="progress">
           {steps.map((_, i) => (
             <span key={i} className={i <= step ? 'on' : ''} />

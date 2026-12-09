@@ -1,3 +1,4 @@
+import { useId } from 'react';
 import { alertTitle } from '../../core/alert';
 import { doseUnitLabel, drugById } from '../../core/catalog';
 import { countdownText, siteLabel } from '../../core/schedule';
@@ -21,6 +22,8 @@ import { setUi } from '../store';
 export function Today({ profile, d, now, onOpenTrends, onOpenMe }: { profile: Profile; d: Derived; now: number; onOpenTrends: () => void; onOpenMe: () => void }) {
   const t = useT();
   const lang = t.lang;
+  const curveValId = useId();
+  const curveNoteId = useId();
   const reg = profile.regimen;
   const oral = d.drug?.route === 'oral';
   const statusBits: string[] = [fmtDay(now, d.tz, lang)];
@@ -59,14 +62,14 @@ export function Today({ profile, d, now, onOpenTrends, onOpenMe }: { profile: Pr
 
       {d.curve.length > 0 && (
         <Card className="clickable">
-          <button className="card-btn" onClick={onOpenTrends} aria-label={t('today.curve.open')}>
+          <button type="button" className="card-btn" onClick={onOpenTrends} aria-label={t('today.curve.open')} aria-describedby={`${curveValId} ${curveNoteId}`}>
             <div className="row between">
               <h3>{t('curve.title')}</h3>
-              <span className="big">{d.curveNow ?? '–'}</span>
+              <span id={curveValId} className="big">{d.curveNow ?? '–'}</span>
             </div>
             <Curve points={d.curve} nowMs={now} doseTimes={[]} height={70} compact />
-            <p className="fine">{t('today.curve.note')}</p>
           </button>
+          <p id={curveNoteId} className="fine">{t('today.curve.note')}</p>
         </Card>
       )}
       {reg &&
@@ -169,7 +172,7 @@ function ProteinCard({ d }: { d: Derived }) {
           <b className="big">{d.proteinToday}</b> {t('protein.ofFloor', { floor })}
         </span>
       </div>
-      <div className="bar-track" aria-label={t('protein.done', { pct })}>
+      <div className="bar-track" role="progressbar" aria-label={t('protein.done', { pct })} aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
         <div className="bar-fill" style={{ width: `${pct}%` }} />
       </div>
       <p className="muted">
