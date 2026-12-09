@@ -17,11 +17,11 @@ All fixture dates are shifted dynamically at runtime to the current US calendar 
 
 ## Regenerate
 
-Run on macOS with Xcode installed and system time zone set to a US time zone (e.g. `America/Los_Angeles`):
+Run on macOS with Xcode installed and system time zone set to a US time zone (explicit IANA US zones such as `America/Los_Angeles`, `America/New_York`, `America/Chicago`, `America/Denver`, `America/Phoenix`, `America/Anchorage`, or `Pacific/Honolulu`; non-US zones including `America/Sao_Paulo` are refused):
 
 ```bash
 cd ventures/glp1/app
 pnpm native:sync && pnpm store:shots
 ```
 
-Do not set `VITE_COUNT_URL` when generating screenshots for the free test build. To override the simulator name, set `IOS_STORE_SIMULATOR` (defaults to `iPhone 17 Pro Max`).
+Do not set `VITE_COUNT_URL` when generating screenshots for the free test build. To override the simulator name, set `IOS_STORE_SIMULATOR` (defaults to `iPhone 17 Pro Max`); only an available iPhone simulator whose native screen size is `1320 × 2868` is accepted, and any other simulator is refused before changing any setting. The script temporarily switches the target simulator to `en_US` / 12-hour clock, light appearance, and the `9:41` status bar, then restores its locale, appearance, status bar, and power state on exit (including on failure).

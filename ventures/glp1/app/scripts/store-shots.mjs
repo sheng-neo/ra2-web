@@ -95,6 +95,52 @@ if (!existsSync(weeklyFixturePath) || !existsSync(dailyFixturePath)) {
   fail('missing fixture JSON files under ventures/glp1/store/fixtures/.');
 }
 
+// Explicit list of IANA time zones in the 50 US states + DC (from tzdata zone.tab country code "US")
+// plus the corresponding legacy IANA "US/*" links. Rejects non-US "America/*" zones such as
+// America/Sao_Paulo, America/Toronto, and America/Mexico_City.
+const US_TIME_ZONES = new Set([
+  'America/New_York',
+  'America/Detroit',
+  'America/Kentucky/Louisville',
+  'America/Kentucky/Monticello',
+  'America/Indiana/Indianapolis',
+  'America/Indiana/Vincennes',
+  'America/Indiana/Winamac',
+  'America/Indiana/Marengo',
+  'America/Indiana/Petersburg',
+  'America/Indiana/Vevay',
+  'America/Chicago',
+  'America/Indiana/Tell_City',
+  'America/Indiana/Knox',
+  'America/Menominee',
+  'America/North_Dakota/Center',
+  'America/North_Dakota/New_Salem',
+  'America/North_Dakota/Beulah',
+  'America/Denver',
+  'America/Boise',
+  'America/Phoenix',
+  'America/Los_Angeles',
+  'America/Anchorage',
+  'America/Juneau',
+  'America/Sitka',
+  'America/Metlakatla',
+  'America/Yakutat',
+  'America/Nome',
+  'America/Adak',
+  'Pacific/Honolulu',
+  'US/Eastern',
+  'US/Central',
+  'US/Mountain',
+  'US/Pacific',
+  'US/Alaska',
+  'US/Aleutian',
+  'US/Arizona',
+  'US/East-Indiana',
+  'US/Hawaii',
+  'US/Indiana-Starke',
+  'US/Michigan',
+]);
+
 function readSystemTimeZone() {
   try {
     const resolved = realpathSync('/etc/localtime');
@@ -108,13 +154,21 @@ function readSystemTimeZone() {
 }
 
 function isUSTimeZone(tz) {
-  return tz.startsWith('America/') || tz.startsWith('US/') || tz === 'Pacific/Honolulu';
+  return US_TIME_ZONES.has(tz);
+}
+
+const envTz = (process.env.TZ || '').trim().replace(/^:/, '');
+if (envTz && !isUSTimeZone(envTz)) {
+  fail(
+    `cannot generate US store screenshots with TZ="${envTz}" (not a US time zone). ` +
+      'Unset TZ and switch macOS Time Zone to a US time zone (for example America/Los_Angeles or America/New_York).',
+  );
 }
 
 const systemTz = readSystemTimeZone();
 if (!isUSTimeZone(systemTz)) {
   fail(
-    `cannot generate US store screenshots in system time zone "${systemTz || 'unknown'}". ` +
+    `cannot generate US store screenshots in system time zone "${systemTz || 'unknown'}" (not a US time zone). ` +
       'Switch macOS Time Zone to a US time zone (for example America/Los_Angeles or America/New_York) and retry.',
   );
 }
@@ -168,6 +222,9 @@ if (!webAssetsMatch(distLaunchDir, webPublicDir)) {
   });
   if (copyRes.status !== 0) {
     fail('failed to copy dist-launch into ios/App/App/public via "cap copy ios".');
+  }
+  if (!webAssetsMatch(distLaunchDir, webPublicDir)) {
+    fail('ios/App/App/public still does not match dist-launch after "cap copy ios". Run "pnpm native:sync" and retry.');
   }
   console.log('store:shots: synced updated dist-launch into ios/App/App/public');
 }
@@ -288,6 +345,42 @@ const dailyShiftedJson = shiftFixtureToRunDay(dailyFixturePath, todayParts, syst
 
 // ── Simulator discovery & state management ───────────────────────────────────
 
+function readDeviceTypeScreenInfo(deviceTypeIdentifier) {
+  const raw = execFileSync('xcrun', ['simctl', 'list', 'devicetypes', '-j'], {
+    encoding: 'utf8',
+    cwd: appRoot,
+  });
+  const parsed = JSON.parse(raw);
+  const dt = (parsed.devicetypes || []).find((entry) => entry.identifier === deviceTypeIdentifier);
+  if (!dt) {
+    fail(`could not find simulator device type "${deviceTypeIdentifier || 'unknown'}".`);
+  }
+  const productFamily = dt.productFamily || 'unknown';
+  if (productFamily !== 'iPhone') {
+    return { productFamily, width: 0, height: 0, deviceTypeName: dt.name || deviceTypeIdentifier };
+  }
+  const profilePath = dt.bundlePath ? join(dt.bundlePath, 'Contents', 'Resources', 'profile.plist') : '';
+  if (!profilePath || !existsSync(profilePath)) {
+    fail(`cannot read screen specification for simulator device type "${dt.name || deviceTypeIdentifier}" (missing profile.plist).`);
+  }
+  const profileRes = spawnSync('plutil', ['-convert', 'json', '-o', '-', profilePath], {
+    encoding: 'utf8',
+    cwd: appRoot,
+  });
+  if (profileRes.status !== 0 || !profileRes.stdout) {
+    fail(
+      `cannot parse screen specification for simulator device type "${dt.name || deviceTypeIdentifier}": ${(profileRes.stderr || profileRes.stdout || '').trim()}`,
+    );
+  }
+  const profile = JSON.parse(profileRes.stdout);
+  return {
+    productFamily,
+    width: Number(profile.mainScreenWidth || 0),
+    height: Number(profile.mainScreenHeight || 0),
+    deviceTypeName: dt.name || deviceTypeIdentifier,
+  };
+}
+
 function findSimulator(name) {
   const raw = execFileSync('xcrun', ['simctl', 'list', 'devices', 'available', '-j'], {
     encoding: 'utf8',
@@ -311,19 +404,113 @@ function findSimulator(name) {
     if (b.state === 'Booted' && a.state !== 'Booted') return 1;
     return b.runtime.localeCompare(a.runtime);
   });
-  return matches[0];
+  const chosen = matches[0];
+  const screen = readDeviceTypeScreenInfo(chosen.deviceTypeIdentifier);
+  if (screen.productFamily !== 'iPhone') {
+    fail(
+      `simulator "${chosen.name}" (${chosen.deviceTypeIdentifier}) is product family "${screen.productFamily}", not an iPhone. ` +
+        `Use an iPhone simulator with native screen size ${TARGET_WIDTH}x${TARGET_HEIGHT} (for example "iPhone 17 Pro Max").`,
+    );
+  }
+  if (screen.width !== TARGET_WIDTH || screen.height !== TARGET_HEIGHT) {
+    fail(
+      `simulator "${chosen.name}" (${chosen.deviceTypeIdentifier}) has native screen size ${screen.width}x${screen.height}, ` +
+        `expected ${TARGET_WIDTH}x${TARGET_HEIGHT}. Use an iPhone simulator with native screen size ${TARGET_WIDTH}x${TARGET_HEIGHT} ` +
+        '(for example "iPhone 17 Pro Max").',
+    );
+  }
+  return chosen;
+}
+
+function readSimulatorState(udid) {
+  const raw = execFileSync('xcrun', ['simctl', 'list', 'devices', '-j'], {
+    encoding: 'utf8',
+    cwd: appRoot,
+  });
+  const parsed = JSON.parse(raw);
+  for (const devices of Object.values(parsed.devices || {})) {
+    for (const d of devices) {
+      if (d.udid === udid) return d.state || '';
+    }
+  }
+  return '';
 }
 
 function readSimAppearance(udid) {
   const res = spawnSync('xcrun', ['simctl', 'ui', udid, 'appearance'], { encoding: 'utf8', cwd: appRoot });
-  if (res.status !== 0) return null;
+  if (res.status !== 0) {
+    throw new Error(
+      `failed to read simulator appearance (exit ${res.status}): ${(res.stderr || res.stdout || '').trim()}`,
+    );
+  }
   const val = (res.stdout || '').trim().toLowerCase();
-  return val === 'light' || val === 'dark' ? val : null;
+  if (val !== 'light' && val !== 'dark') {
+    throw new Error(`unexpected simulator appearance "${(res.stdout || '').trim()}" (expected "light" or "dark").`);
+  }
+  return val;
 }
 
 function writeSimAppearance(udid, appearance) {
-  if (!appearance) return;
-  spawnSync('xcrun', ['simctl', 'ui', udid, 'appearance', appearance], { stdio: 'ignore', cwd: appRoot });
+  if (appearance !== 'light' && appearance !== 'dark') {
+    throw new Error(`invalid simulator appearance "${appearance}".`);
+  }
+  const res = spawnSync('xcrun', ['simctl', 'ui', udid, 'appearance', appearance], {
+    encoding: 'utf8',
+    cwd: appRoot,
+  });
+  if (res.status !== 0) {
+    throw new Error(
+      `failed to set simulator appearance to "${appearance}" (exit ${res.status}): ${(res.stderr || res.stdout || '').trim()}`,
+    );
+  }
+}
+
+function overrideSimStatusBar(udid) {
+  const res = spawnSync(
+    'xcrun',
+    [
+      'simctl',
+      'status_bar',
+      udid,
+      'override',
+      '--time',
+      '9:41',
+      '--dataNetwork',
+      'wifi',
+      '--wifiMode',
+      'active',
+      '--wifiBars',
+      '3',
+      '--cellularMode',
+      'active',
+      '--cellularBars',
+      '4',
+      '--operatorName',
+      '',
+      '--batteryState',
+      'discharging',
+      '--batteryLevel',
+      '100',
+    ],
+    { encoding: 'utf8', cwd: appRoot },
+  );
+  if (res.status !== 0) {
+    throw new Error(
+      `failed to override simulator status bar (exit ${res.status}): ${(res.stderr || res.stdout || '').trim()}`,
+    );
+  }
+}
+
+function clearSimStatusBar(udid) {
+  const res = spawnSync('xcrun', ['simctl', 'status_bar', udid, 'clear'], {
+    encoding: 'utf8',
+    cwd: appRoot,
+  });
+  if (res.status !== 0) {
+    throw new Error(
+      `failed to clear simulator status bar override (exit ${res.status}): ${(res.stderr || res.stdout || '').trim()}`,
+    );
+  }
 }
 
 function bootSimulator(udid, name) {
@@ -503,16 +690,9 @@ function formatLocalePrefs(prefs) {
 }
 
 const sim = findSimulator(simulatorName);
-console.log(`store:shots: simulator "${sim.name}" (${sim.state}), date ${runDateLabel} (${systemTz}), clock 9:41`);
-
-const simWasBooted = sim.state === 'Booted';
-if (!simWasBooted) {
-  try {
-    bootSimulator(sim.udid, sim.name);
-  } catch (err) {
-    fail(err.message);
-  }
-}
+console.log(
+  `store:shots: simulator "${sim.name}" (${sim.state}, ${TARGET_WIDTH}x${TARGET_HEIGHT}), date ${runDateLabel} (${systemTz}), clock 9:41`,
+);
 
 rmSync(workDir, { recursive: true, force: true });
 mkdirSync(rawDir, { recursive: true });
@@ -539,37 +719,41 @@ const commonXcodeArgs = [
 
 const startedAt = Date.now();
 
+// Build before touching simulator power state or preferences.
 const buildRun = spawnSync('xcodebuild', [...commonXcodeArgs, 'build-for-testing'], {
   stdio: 'inherit',
   cwd: appRoot,
 });
 if (buildRun.status !== 0) {
-  if (!simWasBooted) {
-    try {
-      shutdownSimulator(sim.udid, sim.name);
-    } catch {
-      // Best-effort cleanup if build fails before modifying simulator prefs.
-    }
-  }
   fail(`xcodebuild build-for-testing failed with exit ${buildRun.status}`);
 }
 
-const previousAppearance = readSimAppearance(sim.udid);
-let previousLocalePrefs;
-try {
-  previousLocalePrefs = readSimLocalePrefs(sim.udid);
-} catch (err) {
-  fail(err.message);
-}
-
+const simWasBooted = sim.state === 'Booted';
+let simPowerTouched = false;
+let previousAppearance = null;
+let previousLocalePrefs = null;
 let localePrefsModified = false;
+let appearanceTouched = false;
 let statusBarTouched = false;
 let testStatus = 1;
 let runError = null;
+const restoreErrors = [];
 
 try {
+  if (!simWasBooted) {
+    simPowerTouched = true;
+    bootSimulator(sim.udid, sim.name);
+  }
+
+  // Read original appearance and locale preferences before modifying any simulator setting.
+  // If either cannot be read, stop immediately and restore power state in finally.
+  previousAppearance = readSimAppearance(sim.udid);
+  previousLocalePrefs = readSimLocalePrefs(sim.udid);
+
   if (!localePrefsEqual(previousLocalePrefs, TARGET_LOCALE_PREFS)) {
-    console.log(`store:shots: switching "${sim.name}" locale to en_US / 12-hour clock (was: ${formatLocalePrefs(previousLocalePrefs)})`);
+    console.log(
+      `store:shots: switching "${sim.name}" locale to en_US / 12-hour clock (was: ${formatLocalePrefs(previousLocalePrefs)})`,
+    );
     localePrefsModified = true;
     writeSimLocalePrefs(sim.udid, TARGET_LOCALE_PREFS);
     rebootSimulator(sim.udid, sim.name);
@@ -579,39 +763,11 @@ try {
     }
   }
 
+  appearanceTouched = true;
   writeSimAppearance(sim.udid, 'light');
+
   statusBarTouched = true;
-  const statusBar = spawnSync(
-    'xcrun',
-    [
-      'simctl',
-      'status_bar',
-      sim.udid,
-      'override',
-      '--time',
-      '9:41',
-      '--dataNetwork',
-      'wifi',
-      '--wifiMode',
-      'active',
-      '--wifiBars',
-      '3',
-      '--cellularMode',
-      'active',
-      '--cellularBars',
-      '4',
-      '--operatorName',
-      '',
-      '--batteryState',
-      'discharging',
-      '--batteryLevel',
-      '100',
-    ],
-    { stdio: 'inherit', cwd: appRoot },
-  );
-  if (statusBar.status !== 0) {
-    throw new Error('failed to override simulator status bar.');
-  }
+  overrideSimStatusBar(sim.udid);
 
   // Uninstall only the isolated UITest bundle so com.example.glp1companion is never touched.
   spawnSync('xcrun', ['simctl', 'uninstall', sim.udid, UITEST_BUNDLE_ID], { stdio: 'ignore', cwd: appRoot });
@@ -640,49 +796,87 @@ try {
 } catch (err) {
   runError = err;
 } finally {
-  if (statusBarTouched) {
-    spawnSync('xcrun', ['simctl', 'status_bar', sim.udid, 'clear'], { stdio: 'ignore', cwd: appRoot });
-  }
-  if (localePrefsModified) {
+  const needsBootedForRestore = statusBarTouched || localePrefsModified || appearanceTouched;
+  if (needsBootedForRestore) {
+    let bootedForRestore = true;
     try {
       bootSimulator(sim.udid, sim.name);
-      writeSimLocalePrefs(sim.udid, previousLocalePrefs);
-      if (previousAppearance) {
-        writeSimAppearance(sim.udid, previousAppearance);
-      }
-      if (simWasBooted) {
-        rebootSimulator(sim.udid, sim.name);
-        if (previousAppearance) {
-          writeSimAppearance(sim.udid, previousAppearance);
-        }
-        const restoredPrefs = readSimLocalePrefs(sim.udid);
-        if (!localePrefsEqual(restoredPrefs, previousLocalePrefs)) {
-          throw new Error(`restored preferences mismatch (${formatLocalePrefs(restoredPrefs)})`);
-        }
-      } else {
-        const restoredPrefs = readSimLocalePrefs(sim.udid);
-        if (!localePrefsEqual(restoredPrefs, previousLocalePrefs)) {
-          throw new Error(`restored preferences mismatch (${formatLocalePrefs(restoredPrefs)})`);
-        }
-        shutdownSimulator(sim.udid, sim.name);
-      }
-      console.log(`store:shots: restored "${sim.name}" locale (${formatLocalePrefs(previousLocalePrefs)})`);
-    } catch (restoreErr) {
-      console.error(`store:shots: failed to restore simulator locale preferences: ${restoreErr.message}`);
-      if (!runError) runError = restoreErr;
+    } catch (err) {
+      bootedForRestore = false;
+      restoreErrors.push(`boot for restore: ${err.message}`);
     }
-  } else {
-    if (previousAppearance) {
-      writeSimAppearance(sim.udid, previousAppearance);
-    }
-    if (!simWasBooted) {
+
+    if (bootedForRestore && statusBarTouched) {
       try {
-        shutdownSimulator(sim.udid, sim.name);
-      } catch {
-        // Ignore best-effort shutdown error when simulator was not modified.
+        clearSimStatusBar(sim.udid);
+      } catch (err) {
+        restoreErrors.push(`status bar clear: ${err.message}`);
+      }
+    }
+
+    if (bootedForRestore && localePrefsModified && previousLocalePrefs) {
+      try {
+        writeSimLocalePrefs(sim.udid, previousLocalePrefs);
+        if (simWasBooted) {
+          rebootSimulator(sim.udid, sim.name);
+        }
+        const restoredPrefs = readSimLocalePrefs(sim.udid);
+        if (!localePrefsEqual(restoredPrefs, previousLocalePrefs)) {
+          throw new Error(`restored preferences mismatch (${formatLocalePrefs(restoredPrefs)})`);
+        }
+        console.log(`store:shots: restored "${sim.name}" locale (${formatLocalePrefs(previousLocalePrefs)})`);
+      } catch (err) {
+        restoreErrors.push(`locale restore: ${err.message}`);
+      }
+    }
+
+    if (bootedForRestore && appearanceTouched && previousAppearance) {
+      try {
+        if (readSimulatorState(sim.udid) !== 'Booted') {
+          bootSimulator(sim.udid, sim.name);
+        }
+        writeSimAppearance(sim.udid, previousAppearance);
+        const restoredAppearance = readSimAppearance(sim.udid);
+        if (restoredAppearance !== previousAppearance) {
+          throw new Error(`restored appearance is "${restoredAppearance}", expected "${previousAppearance}"`);
+        }
+      } catch (err) {
+        restoreErrors.push(`appearance restore: ${err.message}`);
       }
     }
   }
+
+  if (!simWasBooted && simPowerTouched) {
+    try {
+      shutdownSimulator(sim.udid, sim.name);
+      const finalState = readSimulatorState(sim.udid);
+      if (finalState !== 'Shutdown') {
+        throw new Error(`expected simulator state "Shutdown", got "${finalState || 'unknown'}"`);
+      }
+    } catch (err) {
+      restoreErrors.push(`power state restore (shutdown): ${err.message}`);
+    }
+  } else if (simWasBooted && (localePrefsModified || simPowerTouched)) {
+    try {
+      if (readSimulatorState(sim.udid) !== 'Booted') {
+        bootSimulator(sim.udid, sim.name);
+      }
+    } catch (err) {
+      restoreErrors.push(`power state restore (boot): ${err.message}`);
+    }
+  }
+
+  for (const msg of restoreErrors) {
+    console.error(`store:shots: restore failed (${msg})`);
+  }
+}
+
+if (restoreErrors.length > 0) {
+  const details = restoreErrors.join('; ');
+  if (runError) {
+    fail(`${runError.message} (and simulator restore failed: ${details})`);
+  }
+  fail(`simulator restore failed: ${details}`);
 }
 
 if (runError) {
@@ -730,10 +924,27 @@ for (const entry of Array.isArray(manifest) ? manifest : []) {
   }
 }
 
+function readSips(filePath) {
+  const out = execFileSync('sips', ['-g', 'pixelWidth', '-g', 'pixelHeight', '-g', 'hasAlpha', filePath], {
+    encoding: 'utf8',
+    cwd: appRoot,
+  });
+  const width = Number((out.match(/pixelWidth:\s*(\d+)/) || [])[1] || 0);
+  const height = Number((out.match(/pixelHeight:\s*(\d+)/) || [])[1] || 0);
+  const hasAlpha = ((out.match(/hasAlpha:\s*(\S+)/) || [])[1] || '').toLowerCase();
+  return { width, height, hasAlpha };
+}
+
 for (const shot of SHOTS) {
   for (const key of shot.raws) {
     if (!rawFiles.has(key)) {
       fail(`missing expected raw capture "${key}". Exported: ${[...rawFiles.keys()].join(', ')}`);
+    }
+    const rawInfo = readSips(rawFiles.get(key));
+    if (rawInfo.width !== TARGET_WIDTH || rawInfo.height !== TARGET_HEIGHT) {
+      fail(
+        `raw capture "${key}" has size ${rawInfo.width}x${rawInfo.height}, expected ${TARGET_WIDTH}x${TARGET_HEIGHT}.`,
+      );
     }
   }
 }
@@ -997,17 +1208,6 @@ if (composeRun.status !== 0) {
 }
 
 // ── Verify every output screenshot with sips ─────────────────────────────────
-
-function readSips(filePath) {
-  const out = execFileSync('sips', ['-g', 'pixelWidth', '-g', 'pixelHeight', '-g', 'hasAlpha', filePath], {
-    encoding: 'utf8',
-    cwd: appRoot,
-  });
-  const width = Number((out.match(/pixelWidth:\s*(\d+)/) || [])[1] || 0);
-  const height = Number((out.match(/pixelHeight:\s*(\d+)/) || [])[1] || 0);
-  const hasAlpha = ((out.match(/hasAlpha:\s*(\S+)/) || [])[1] || '').toLowerCase();
-  return { width, height, hasAlpha };
-}
 
 for (const shot of SHOTS) {
   const outPath = join(outputDir, shot.file);

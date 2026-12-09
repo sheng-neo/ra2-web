@@ -1,5 +1,55 @@
 import XCTest
 
+// Explicit list of IANA time zones in the 50 US states + DC (tzdata zone.tab country code "US")
+// plus the corresponding legacy IANA "US/*" links. Rejects non-US "America/*" zones such as
+// America/Sao_Paulo, America/Toronto, and America/Mexico_City.
+private let usTimeZones: Set<String> = [
+    "America/New_York",
+    "America/Detroit",
+    "America/Kentucky/Louisville",
+    "America/Kentucky/Monticello",
+    "America/Indiana/Indianapolis",
+    "America/Indiana/Vincennes",
+    "America/Indiana/Winamac",
+    "America/Indiana/Marengo",
+    "America/Indiana/Petersburg",
+    "America/Indiana/Vevay",
+    "America/Chicago",
+    "America/Indiana/Tell_City",
+    "America/Indiana/Knox",
+    "America/Menominee",
+    "America/North_Dakota/Center",
+    "America/North_Dakota/New_Salem",
+    "America/North_Dakota/Beulah",
+    "America/Denver",
+    "America/Boise",
+    "America/Phoenix",
+    "America/Los_Angeles",
+    "America/Anchorage",
+    "America/Juneau",
+    "America/Sitka",
+    "America/Metlakatla",
+    "America/Yakutat",
+    "America/Nome",
+    "America/Adak",
+    "Pacific/Honolulu",
+    "US/Eastern",
+    "US/Central",
+    "US/Mountain",
+    "US/Pacific",
+    "US/Alaska",
+    "US/Aleutian",
+    "US/Arizona",
+    "US/East-Indiana",
+    "US/Hawaii",
+    "US/Indiana-Starke",
+    "US/Michigan",
+]
+
+private func isUSTimeZone(_ tz: String) -> Bool {
+    usTimeZones.contains(tz)
+}
+
 final class AppUITests: XCTestCase {
     private var app: XCUIApplication!
     private let defaultTimeout: TimeInterval = 20
@@ -53,9 +103,8 @@ final class AppUITests: XCTestCase {
         )
         let prefix = "uitest-webview-tz:"
         let tz = String(tzWindow.identifier.dropFirst(prefix.count))
-        let isUS = tz.hasPrefix("America/") || tz.hasPrefix("US/") || tz == "Pacific/Honolulu"
         XCTAssertTrue(
-            isUS,
+            isUSTimeZone(tz),
             "WKWebView reported non-US time zone '\(tz)'. iOS Simulator WebContent inherits macOS /etc/localtime and ignores per-process TZ; switch the Mac to a US time zone (e.g. America/Los_Angeles or America/New_York) to run these US smoke tests.",
             file: file,
             line: line
@@ -2158,7 +2207,7 @@ final class StoreScreenshotsTests: XCTestCase {
     override func setUpWithError() throws {
         try super.setUpWithError()
         continueAfterFailure = false
-        app = XCUIApplication()
+        app = nil
     }
 
     override func tearDownWithError() throws {
@@ -2227,8 +2276,12 @@ final class StoreScreenshotsTests: XCTestCase {
         )
         let prefix = "uitest-webview-tz:"
         let tz = String(tzWindow.identifier.dropFirst(prefix.count))
-        let isUS = tz.hasPrefix("America/") || tz.hasPrefix("US/") || tz == "Pacific/Honolulu"
-        XCTAssertTrue(isUS, "WKWebView reported non-US time zone '\(tz)'", file: file, line: line)
+        XCTAssertTrue(
+            isUSTimeZone(tz),
+            "WKWebView reported non-US time zone '\(tz)'. Switch macOS to a US time zone (e.g. America/Los_Angeles or America/New_York).",
+            file: file,
+            line: line
+        )
     }
 
     private func collectVisibleWebLabels() -> [String] {
@@ -2336,18 +2389,25 @@ final class StoreScreenshotsTests: XCTestCase {
 
     func testCaptureStoreScreenshots() throws {
         let env = ProcessInfo.processInfo.environment
-        guard let shotNowMs = env["SHOT_NOW_MS"], !shotNowMs.isEmpty else {
+        let shotNowMs = env["SHOT_NOW_MS"]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let weeklyB64 = env["SHOT_WEEKLY_B64"]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let dailyB64 = env["SHOT_DAILY_B64"]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if shotNowMs.isEmpty && weeklyB64.isEmpty && dailyB64.isEmpty {
+            throw XCTSkip("Store screenshot capture runs only via pnpm store:shots (requires SHOT_NOW_MS, SHOT_WEEKLY_B64, and SHOT_DAILY_B64).")
+        }
+        guard !shotNowMs.isEmpty else {
             XCTFail("Missing SHOT_NOW_MS environment variable")
             return
         }
-        guard let weeklyB64 = env["SHOT_WEEKLY_B64"], !weeklyB64.isEmpty else {
+        guard !weeklyB64.isEmpty else {
             XCTFail("Missing SHOT_WEEKLY_B64 environment variable")
             return
         }
-        guard let dailyB64 = env["SHOT_DAILY_B64"], !dailyB64.isEmpty else {
+        guard !dailyB64.isEmpty else {
             XCTFail("Missing SHOT_DAILY_B64 environment variable")
             return
         }
+        app = XCUIApplication()
 
         // 1. Screenshot 2 raw capture: First setup screen (fresh launch, United States + lb, no sign-up).
         app.terminate()
