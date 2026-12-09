@@ -5,11 +5,81 @@ import UserNotifications
 import WebKit
 #endif
 
+#if DEBUG && targetEnvironment(simulator) && UITEST_RESET
+private final class UITestBridgeViewController: CAPBridgeViewController {
+    override func webView(with frame: CGRect, configuration: WKWebViewConfiguration) -> WKWebView {
+        if Bundle.main.bundleIdentifier == "com.example.glp1companion.uitest" {
+            let env = ProcessInfo.processInfo.environment
+            if let rawNow = env["UITEST_SHOT_NOW_MS"], let fixedMs = Int64(rawNow) {
+                let clockScript = """
+                (() => {
+                  const FIXED = \(fixedMs);
+                  const RealDate = Date;
+                  function FixedDate(...args) {
+                    if (!(this instanceof FixedDate)) return new RealDate(FIXED).toString();
+                    if (args.length === 0) return new RealDate(FIXED);
+                    return new RealDate(...args);
+                  }
+                  FixedDate.prototype = RealDate.prototype;
+                  FixedDate.now = () => FIXED;
+                  FixedDate.parse = RealDate.parse;
+                  FixedDate.UTC = RealDate.UTC;
+                  window.Date = FixedDate;
+                })();
+                """
+                configuration.userContentController.addUserScript(
+                    WKUserScript(source: clockScript, injectionTime: .atDocumentStart, forMainFrameOnly: true)
+                )
+            }
+            if let backupB64 = env["UITEST_IMPORT_BACKUP_B64"], !backupB64.isEmpty,
+               let encodedJson = try? JSONSerialization.data(withJSONObject: [backupB64]),
+               let encodedArray = String(data: encodedJson, encoding: .utf8) {
+                let importScript = """
+                (() => {
+                  const b64 = (\(encodedArray))[0];
+                  let triggered = false;
+                  const tryImport = () => {
+                    if (triggered) return;
+                    const input = document.querySelector('input[type="file"][accept*="json"]');
+                    if (!input) return;
+                    triggered = true;
+                    setTimeout(() => {
+                      const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+                      const jsonText = new TextDecoder('utf-8').decode(bytes);
+                      const dt = new DataTransfer();
+                      dt.items.add(new File([jsonText], 'sample-backup.json', { type: 'application/json' }));
+                      input.files = dt.files;
+                      input.dispatchEvent(new Event('change', { bubbles: true }));
+                    }, 50);
+                  };
+                  const observer = new MutationObserver(tryImport);
+                  observer.observe(document.documentElement, { childList: true, subtree: true });
+                  if (document.readyState === 'loading') {
+                    document.addEventListener('DOMContentLoaded', tryImport, { once: true });
+                  } else {
+                    tryImport();
+                  }
+                })();
+                """
+                configuration.userContentController.addUserScript(
+                    WKUserScript(source: importScript, injectionTime: .atDocumentEnd, forMainFrameOnly: true)
+                )
+            }
+        }
+        return super.webView(with: frame, configuration: configuration)
+    }
+}
+#endif
+
 /// Pins the web view's top edge below the status bar / Dynamic Island while keeping
 /// the bottom edge flush with the screen so CSS `env(safe-area-inset-bottom)` handles
 /// the home indicator without modifying `src/`.
 private final class SafeTopContainerViewController: UIViewController {
+#if DEBUG && targetEnvironment(simulator) && UITEST_RESET
+    private let bridgeViewController: CAPBridgeViewController = UITestBridgeViewController()
+#else
     private let bridgeViewController = CAPBridgeViewController()
+#endif
 #if DEBUG && targetEnvironment(simulator) && UITEST_RESET
     private var webViewLoadingObservation: NSKeyValueObservation?
     private var pendingProbeView: UIView?

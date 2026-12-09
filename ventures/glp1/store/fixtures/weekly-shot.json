@@ -1,0 +1,318 @@
+{
+  "app": "glp1-companion",
+  "version": 1,
+  "exportedAt": 1767807660000,
+  "profile": {
+    "id": "me",
+    "lang": "en",
+    "script": "hans",
+    "region": "OTHER",
+    "weightUnit": "lb",
+    "heightCm": null,
+    "startWeightKg": 84.37,
+    "goalWeightKg": 74.84,
+    "birthYear": null,
+    "dayStartHour": 4,
+    "tz": "America/Los_Angeles",
+    "safety": {
+      "kidneyOrLiver": false,
+      "pregnancy": false,
+      "insulinOrSU": false,
+      "eatingDisorder": false,
+      "under18": false
+    },
+    "proteinMode": "auto",
+    "proteinManualG": null,
+    "aiConsent": null,
+    "regimen": {
+      "drugId": "semaglutide-wl",
+      "doseAmount": 0.5,
+      "doseUnit": "mg",
+      "schedule": {
+        "kind": "weekly",
+        "weekday": 3,
+        "time": "08:00"
+      },
+      "status": "maintenance",
+      "weeksOnDoseAtStart": 4,
+      "stoppedAt": null
+    },
+    "onboardedAt": 1765381500000,
+    "largeText": false,
+    "phoneReminders": false
+  },
+  "tables": {
+    "doses": [
+      {
+        "id": "sample-shot-dose-01",
+        "createdAt": 1765382700000,
+        "updatedAt": 1765382700000,
+        "deletedAt": null,
+        "occurredAt": 1765382700000,
+        "tz": "America/Los_Angeles",
+        "source": "import",
+        "drugId": "semaglutide-wl",
+        "amount": 0.5,
+        "unit": "mg",
+        "site": "abd_l"
+      },
+      {
+        "id": "sample-shot-dose-02",
+        "createdAt": 1765987800000,
+        "updatedAt": 1765987800000,
+        "deletedAt": null,
+        "occurredAt": 1765987800000,
+        "tz": "America/Los_Angeles",
+        "source": "quick",
+        "drugId": "semaglutide-wl",
+        "amount": 0.5,
+        "unit": "mg",
+        "site": "abd_r"
+      },
+      {
+        "id": "sample-shot-dose-03",
+        "createdAt": 1766592000000,
+        "updatedAt": 1766592000000,
+        "deletedAt": null,
+        "occurredAt": 1766592000000,
+        "tz": "America/Los_Angeles",
+        "source": "quick",
+        "drugId": "semaglutide-wl",
+        "amount": 0.5,
+        "unit": "mg",
+        "site": "thigh_l"
+      },
+      {
+        "id": "sample-shot-dose-04",
+        "createdAt": 1767197100000,
+        "updatedAt": 1767197100000,
+        "deletedAt": null,
+        "occurredAt": 1767197100000,
+        "tz": "America/Los_Angeles",
+        "source": "quick",
+        "drugId": "semaglutide-wl",
+        "amount": 0.5,
+        "unit": "mg",
+        "site": "thigh_r"
+      },
+      {
+        "id": "sample-shot-dose-05",
+        "createdAt": 1767801600000,
+        "updatedAt": 1767801600000,
+        "deletedAt": null,
+        "occurredAt": 1767801600000,
+        "tz": "America/Los_Angeles",
+        "source": "quick",
+        "drugId": "semaglutide-wl",
+        "amount": 0.5,
+        "unit": "mg",
+        "site": "abd_l"
+      }
+    ],
+    "foods": [],
+    "weights": [
+      {
+        "id": "sample-shot-weight-01",
+        "createdAt": 1765380600000,
+        "updatedAt": 1765380600000,
+        "deletedAt": null,
+        "occurredAt": 1765380600000,
+        "tz": "America/Los_Angeles",
+        "source": "import",
+        "kg": 84.37
+      },
+      {
+        "id": "sample-shot-weight-02",
+        "createdAt": 1765639500000,
+        "updatedAt": 1765639500000,
+        "deletedAt": null,
+        "occurredAt": 1765639500000,
+        "tz": "America/Los_Angeles",
+        "source": "quick",
+        "kg": 84.19
+      },
+      {
+        "id": "sample-shot-weight-03",
+        "createdAt": 1765985700000,
+        "updatedAt": 1765985700000,
+        "deletedAt": null,
+        "occurredAt": 1765985700000,
+        "tz": "America/Los_Angeles",
+        "source": "quick",
+        "kg": 84.01
+      },
+      {
+        "id": "sample-shot-weight-04",
+        "createdAt": 1766244600000,
+        "updatedAt": 1766244600000,
+        "deletedAt": null,
+        "occurredAt": 1766244600000,
+        "tz": "America/Los_Angeles",
+        "source": "quick",
+        "kg": 83.82
+      },
+      {
+        "id": "sample-shot-weight-05",
+        "createdAt": 1766589600000,
+        "updatedAt": 1766589600000,
+        "deletedAt": null,
+        "occurredAt": 1766589600000,
+        "tz": "America/Los_Angeles",
+        "source": "quick",
+        "kg": 83.69
+      },
+      {
+        "id": "sample-shot-weight-06",
+        "createdAt": 1766849400000,
+        "updatedAt": 1766849400000,
+        "deletedAt": null,
+        "occurredAt": 1766849400000,
+        "tz": "America/Los_Angeles",
+        "source": "quick",
+        "kg": 83.46
+      },
+      {
+        "id": "sample-shot-weight-07",
+        "createdAt": 1767194700000,
+        "updatedAt": 1767194700000,
+        "deletedAt": null,
+        "occurredAt": 1767194700000,
+        "tz": "America/Los_Angeles",
+        "source": "quick",
+        "kg": 83.32
+      },
+      {
+        "id": "sample-shot-weight-08",
+        "createdAt": 1767367800000,
+        "updatedAt": 1767367800000,
+        "deletedAt": null,
+        "occurredAt": 1767367800000,
+        "tz": "America/Los_Angeles",
+        "source": "quick",
+        "kg": 83.1
+      },
+      {
+        "id": "sample-shot-weight-09",
+        "createdAt": 1767540300000,
+        "updatedAt": 1767540300000,
+        "deletedAt": null,
+        "occurredAt": 1767540300000,
+        "tz": "America/Los_Angeles",
+        "source": "quick",
+        "kg": 82.92
+      },
+      {
+        "id": "sample-shot-weight-10",
+        "createdAt": 1767713700000,
+        "updatedAt": 1767713700000,
+        "deletedAt": null,
+        "occurredAt": 1767713700000,
+        "tz": "America/Los_Angeles",
+        "source": "quick",
+        "kg": 82.74
+      },
+      {
+        "id": "sample-shot-weight-11",
+        "createdAt": 1767799800000,
+        "updatedAt": 1767799800000,
+        "deletedAt": null,
+        "occurredAt": 1767799800000,
+        "tz": "America/Los_Angeles",
+        "source": "quick",
+        "kg": 82.55
+      }
+    ],
+    "symptoms": [
+      {
+        "id": "sample-shot-symptom-01",
+        "createdAt": 1765473000000,
+        "updatedAt": 1765473000000,
+        "deletedAt": null,
+        "occurredAt": 1765473000000,
+        "tz": "America/Los_Angeles",
+        "source": "quick",
+        "kind": "nausea",
+        "grade": 1,
+        "triageId": null,
+        "triageLevel": null
+      },
+      {
+        "id": "sample-shot-symptom-02",
+        "createdAt": 1766081700000,
+        "updatedAt": 1766081700000,
+        "deletedAt": null,
+        "occurredAt": 1766081700000,
+        "tz": "America/Los_Angeles",
+        "source": "quick",
+        "kind": "fatigue",
+        "grade": 1,
+        "triageId": null,
+        "triageLevel": null
+      },
+      {
+        "id": "sample-shot-symptom-03",
+        "createdAt": 1766683200000,
+        "updatedAt": 1766683200000,
+        "deletedAt": null,
+        "occurredAt": 1766683200000,
+        "tz": "America/Los_Angeles",
+        "source": "quick",
+        "kind": "nausea",
+        "grade": 1,
+        "triageId": null,
+        "triageLevel": null
+      },
+      {
+        "id": "sample-shot-symptom-04",
+        "createdAt": 1767294000000,
+        "updatedAt": 1767294000000,
+        "deletedAt": null,
+        "occurredAt": 1767294000000,
+        "tz": "America/Los_Angeles",
+        "source": "quick",
+        "kind": "reflux",
+        "grade": 1,
+        "triageId": null,
+        "triageLevel": null
+      },
+      {
+        "id": "sample-shot-symptom-05",
+        "createdAt": 1767806100000,
+        "updatedAt": 1767806100000,
+        "deletedAt": null,
+        "occurredAt": 1767806100000,
+        "tz": "America/Los_Angeles",
+        "source": "quick",
+        "kind": "nausea",
+        "grade": 1,
+        "triageId": null,
+        "triageLevel": null
+      }
+    ],
+    "workouts": [],
+    "questions": [
+      {
+        "id": "sample-shot-question-01",
+        "createdAt": 1766975400000,
+        "updatedAt": 1766975400000,
+        "deletedAt": null,
+        "occurredAt": 1766975400000,
+        "tz": "America/Los_Angeles",
+        "source": "manual",
+        "text": "Should I stay on the same dose next month?",
+        "asked": false
+      },
+      {
+        "id": "sample-shot-question-02",
+        "createdAt": 1766286000000,
+        "updatedAt": 1766286000000,
+        "deletedAt": null,
+        "occurredAt": 1766286000000,
+        "tz": "America/Los_Angeles",
+        "source": "manual",
+        "text": "Is mild morning nausea common after a weekly shot?",
+        "asked": true
+      }
+    ]
+  }
+}

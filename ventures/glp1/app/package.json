@@ -19,7 +19,8 @@
     "review-packet": "tsx scripts/build-review-packet.ts",
     "native:sync": "pnpm build:launch && cap sync ios",
     "native:ios": "node scripts/native-ios.mjs",
-    "native:test": "node scripts/native-test.mjs"
+    "native:test": "node scripts/native-test.mjs",
+    "store:shots": "node scripts/store-shots.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.11.0",

@@ -2122,3 +2122,292 @@ final class AppUITests: XCTestCase {
         assertAppUsableAfterDismissingShareSheet()
     }
 }
+
+final class StoreScreenshotsTests: XCTestCase {
+    private var app: XCUIApplication!
+    private let defaultTimeout: TimeInterval = 20
+
+    private let forbiddenBrandNames: [String] = [
+        "wegovy",
+        "ozempic",
+        "zepbound",
+        "mounjaro",
+        "rybelsus",
+        "foundayo",
+        "saxenda",
+        "诺和盈",
+        "诺和泰",
+        "穆峰达",
+        "信尔美",
+        "诺和忻",
+        "週纖達",
+        "胰妥讚",
+        "猛健樂",
+        "善纖達",
+        "瑞倍適",
+    ]
+
+    private let forbiddenDebugMarkers: [String] = [
+        "uitest",
+        "com.example",
+        "restore failed",
+        "restored ",
+        "the file could not be created",
+    ]
+
+    override func setUpWithError() throws {
+        try super.setUpWithError()
+        continueAfterFailure = false
+        app = XCUIApplication()
+    }
+
+    override func tearDownWithError() throws {
+        app?.terminate()
+        app = nil
+        try super.tearDownWithError()
+    }
+
+    private func waitUntilExists(
+        _ element: XCUIElement,
+        timeout: TimeInterval? = nil,
+        message: String,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        if element.exists { return }
+        XCTAssertTrue(element.waitForExistence(timeout: timeout ?? defaultTimeout), message, file: file, line: line)
+    }
+
+    private func waitUntilHittable(
+        _ element: XCUIElement,
+        timeout: TimeInterval? = nil,
+        message: String,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        if element.exists && element.isHittable { return }
+        let predicate = NSPredicate(format: "exists == true AND hittable == true")
+        let expectation = XCTNSPredicateExpectation(predicate: predicate, object: element)
+        let result = XCTWaiter.wait(for: [expectation], timeout: timeout ?? defaultTimeout)
+        XCTAssertEqual(result, .completed, message, file: file, line: line)
+    }
+
+    private func tapWhenReady(
+        _ element: XCUIElement,
+        message: String,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        waitUntilExists(element, message: message, file: file, line: line)
+        waitUntilHittable(element, message: "\(message) (not hittable)", file: file, line: line)
+        element.tap()
+    }
+
+    private func staticTextContaining(_ substring: String) -> XCUIElement {
+        app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", substring)).firstMatch
+    }
+
+    private func elementMatchingExactLabel(_ label: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", label)).firstMatch
+    }
+
+    private func assertWebViewUsesUSTimeZone(
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        let tzWindow = app.windows
+            .matching(NSPredicate(format: "identifier BEGINSWITH %@", "uitest-webview-tz:"))
+            .firstMatch
+        waitUntilExists(
+            tzWindow,
+            timeout: 10,
+            message: "Expected UITest build to report WKWebView time zone",
+            file: file,
+            line: line
+        )
+        let prefix = "uitest-webview-tz:"
+        let tz = String(tzWindow.identifier.dropFirst(prefix.count))
+        let isUS = tz.hasPrefix("America/") || tz.hasPrefix("US/") || tz == "Pacific/Honolulu"
+        XCTAssertTrue(isUS, "WKWebView reported non-US time zone '\(tz)'", file: file, line: line)
+    }
+
+    private func collectVisibleWebLabels() -> [String] {
+        let webView = app.webViews.firstMatch
+        guard webView.exists else { return [] }
+        var labels: [String] = []
+        let queries: [XCUIElementQuery] = [webView.staticTexts, webView.buttons, webView.links]
+        for query in queries {
+            for el in query.allElementsBoundByIndex where el.exists {
+                let text = el.label.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !text.isEmpty {
+                    labels.append(text)
+                }
+            }
+        }
+        return labels
+    }
+
+    private func assertScreenClean(
+        _ screenName: String,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        let labels = collectVisibleWebLabels()
+        XCTAssertFalse(labels.isEmpty, "Expected visible labels on \(screenName)", file: file, line: line)
+        for label in labels {
+            let lower = label.lowercased()
+            for brand in forbiddenBrandNames {
+                XCTAssertFalse(
+                    lower.contains(brand),
+                    "Forbidden brand name '\(brand)' appeared on \(screenName) in label: \(label)",
+                    file: file,
+                    line: line
+                )
+            }
+            for marker in forbiddenDebugMarkers {
+                XCTAssertFalse(
+                    lower.contains(marker),
+                    "Forbidden debug/toast marker '\(marker)' appeared on \(screenName) in label: \(label)",
+                    file: file,
+                    line: line
+                )
+            }
+        }
+    }
+
+    private func captureScreenshot(_ name: String) {
+        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    private func importBackupAndRelaunch(
+        backupB64: String,
+        shotNowMs: String,
+        expectedMedicationText: String
+    ) {
+        app.terminate()
+        app.launchArguments = ["--uitest-reset", "-AutomaticMinimizationEnabled", "NO"]
+        app.launchEnvironment = [
+            "UITEST_SHOT_NOW_MS": shotNowMs,
+            "UITEST_IMPORT_BACKUP_B64": backupB64,
+        ]
+        app.launch()
+
+        waitUntilExists(
+            app.staticTexts["Hi, I'm your GLP-1 companion"],
+            message: "Expected fresh launch to open setup welcome screen before importing fixture"
+        )
+        assertWebViewUsesUSTimeZone()
+
+        // Step through onboarding quickly (skipping medication) to reach Me and trigger the real backup import input.
+        tapWhenReady(app.buttons["Next"], message: "Next on welcome step")
+        waitUntilExists(app.staticTexts["Which medication do you take?"], message: "Medication setup step")
+        tapWhenReady(app.buttons["Skip"], message: "Skip on medication step")
+        waitUntilExists(app.staticTexts["Your weight"], message: "Weight setup step")
+        tapWhenReady(app.buttons["Next"], message: "Next on weight step")
+        waitUntilExists(app.staticTexts["A few safety questions"], message: "Safety setup step")
+        tapWhenReady(app.buttons["Next"], message: "Next on safety step")
+        waitUntilExists(app.staticTexts["Three quick questions"], message: "Three quick questions step")
+        tapWhenReady(app.buttons["Start"], message: "Start on final setup step")
+
+        waitUntilExists(app.staticTexts["Today's log"], message: "Today screen after quick setup")
+        tapWhenReady(app.buttons["Me"], message: "Me tab to trigger real backup restore input")
+        waitUntilExists(
+            staticTextContaining("Restored "),
+            message: "Expected real importBackup() toast confirming fixture import"
+        )
+        waitUntilExists(
+            staticTextContaining(expectedMedicationText),
+            message: "Expected imported medication '\(expectedMedicationText)' on Me"
+        )
+
+        // Relaunch cleanly without reset or import hooks so Today/Me render with zero toasts or debug hooks.
+        app.terminate()
+        app.launchArguments = ["-AutomaticMinimizationEnabled", "NO"]
+        app.launchEnvironment = [
+            "UITEST_SHOT_NOW_MS": shotNowMs,
+        ]
+        app.launch()
+        waitUntilExists(app.staticTexts["Today's log"], message: "Today screen should load directly after relaunch")
+        assertWebViewUsesUSTimeZone()
+    }
+
+    func testCaptureStoreScreenshots() throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let shotNowMs = env["SHOT_NOW_MS"], !shotNowMs.isEmpty else {
+            XCTFail("Missing SHOT_NOW_MS environment variable")
+            return
+        }
+        guard let weeklyB64 = env["SHOT_WEEKLY_B64"], !weeklyB64.isEmpty else {
+            XCTFail("Missing SHOT_WEEKLY_B64 environment variable")
+            return
+        }
+        guard let dailyB64 = env["SHOT_DAILY_B64"], !dailyB64.isEmpty else {
+            XCTFail("Missing SHOT_DAILY_B64 environment variable")
+            return
+        }
+
+        // 1. Screenshot 2 raw capture: First setup screen (fresh launch, United States + lb, no sign-up).
+        app.terminate()
+        app.launchArguments = ["--uitest-reset", "-AutomaticMinimizationEnabled", "NO"]
+        app.launchEnvironment = [
+            "UITEST_SHOT_NOW_MS": shotNowMs,
+        ]
+        app.launch()
+        waitUntilExists(
+            app.staticTexts["Hi, I'm your GLP-1 companion"],
+            message: "Welcome heading should appear on setup step 1"
+        )
+        waitUntilExists(
+            staticTextContaining("No sign-up."),
+            message: "No sign-up line should appear on setup step 1"
+        )
+        waitUntilExists(app.buttons["United States"], message: "United States chip should appear")
+        waitUntilExists(app.buttons["lb"], message: "lb chip should appear")
+        waitUntilExists(app.buttons["Next"], message: "Next button should appear")
+        assertWebViewUsesUSTimeZone()
+        assertScreenClean("store-02-setup")
+        captureScreenshot("store-02-setup")
+
+        // 2. Screenshot 1 (left phone: weekly shot) & Screenshot 3 (Me with Backup and export).
+        importBackupAndRelaunch(
+            backupB64: weeklyB64,
+            shotNowMs: shotNowMs,
+            expectedMedicationText: "semaglutide for weight"
+        )
+        waitUntilExists(app.buttons["Log shot"], message: "Log shot quick button should appear on weekly Today")
+        waitUntilExists(
+            app.buttons["See the estimated medication level chart"],
+            message: "Estimated medication level curve should render on weekly Today"
+        )
+        waitUntilExists(staticTextContaining("Shot · Left stomach area"), message: "Weekly shot entry should appear in Today's log")
+        waitUntilExists(staticTextContaining("0.5 mg"), message: "Weekly shot dose should appear in Today's log")
+        waitUntilExists(staticTextContaining("182.0 lb"), message: "Weekly weight entry should appear in Today's log")
+        assertScreenClean("store-01-weekly-today")
+        captureScreenshot("store-01-weekly-today")
+
+        tapWhenReady(app.buttons["Me"], message: "Me tab should open for screenshot 3")
+        waitUntilExists(app.staticTexts["Backup and export"], message: "Backup and export card should appear on Me")
+        waitUntilHittable(app.buttons["Export backup"], message: "Export backup button should be in view on Me")
+        waitUntilHittable(app.buttons["Export spreadsheet (CSV)"], message: "Export CSV button should be in view on Me")
+        waitUntilHittable(app.buttons["Restore from backup"], message: "Restore from backup button should be in view on Me")
+        waitUntilExists(staticTextContaining("semaglutide for weight"), message: "Generic medication label should appear on Me")
+        assertScreenClean("store-03-me-export")
+        captureScreenshot("store-03-me-export")
+
+        // 3. Screenshot 1 (right phone: daily pill).
+        importBackupAndRelaunch(
+            backupB64: dailyB64,
+            shotNowMs: shotNowMs,
+            expectedMedicationText: "orforglipron"
+        )
+        waitUntilExists(app.buttons["Log pill"], message: "Log pill quick button should appear on daily Today")
+        waitUntilExists(app.staticTexts["Pill"], message: "Daily pill entry should appear in Today's log")
+        waitUntilExists(staticTextContaining("5.5 mg"), message: "Daily pill dose should appear in Today's log")
+        waitUntilExists(staticTextContaining("172.5 lb"), message: "Daily weight entry should appear in Today's log")
+        assertScreenClean("store-01-daily-today")
+        captureScreenshot("store-01-daily-today")
+    }
+}
