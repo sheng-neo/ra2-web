@@ -326,17 +326,191 @@ function writeSimAppearance(udid, appearance) {
   spawnSync('xcrun', ['simctl', 'ui', udid, 'appearance', appearance], { stdio: 'ignore', cwd: appRoot });
 }
 
-const sim = findSimulator(simulatorName);
-console.log(`store:shots: simulator "${sim.name}" (${sim.state}), date ${runDateLabel} (${systemTz}), clock 9:41`);
-
-if (sim.state !== 'Booted') {
-  spawnSync('xcrun', ['simctl', 'boot', sim.udid], { stdio: 'inherit', cwd: appRoot });
-  const bootStatus = spawnSync('xcrun', ['simctl', 'bootstatus', sim.udid, '-b'], {
+function bootSimulator(udid, name) {
+  const bootRes = spawnSync('xcrun', ['simctl', 'boot', udid], { encoding: 'utf8', cwd: appRoot });
+  if (bootRes.status !== 0 && !/Unable to boot device in current state:\s*Booted/i.test(bootRes.stderr || '')) {
+    throw new Error(`failed to boot simulator "${name}": ${(bootRes.stderr || bootRes.stdout || '').trim()}`);
+  }
+  const bootStatus = spawnSync('xcrun', ['simctl', 'bootstatus', udid, '-b'], {
     stdio: 'inherit',
     cwd: appRoot,
   });
   if (bootStatus.status !== 0) {
-    fail(`failed to boot simulator "${sim.name}".`);
+    throw new Error(`failed to finish booting simulator "${name}" (exit ${bootStatus.status}).`);
+  }
+}
+
+function shutdownSimulator(udid, name) {
+  const res = spawnSync('xcrun', ['simctl', 'shutdown', udid], { encoding: 'utf8', cwd: appRoot });
+  if (res.status !== 0 && !/Unable to shutdown device in current state:\s*Shutdown/i.test(res.stderr || '')) {
+    throw new Error(`failed to shut down simulator "${name}": ${(res.stderr || res.stdout || '').trim()}`);
+  }
+}
+
+function rebootSimulator(udid, name) {
+  shutdownSimulator(udid, name);
+  bootSimulator(udid, name);
+}
+
+const LOCALE_PREF_KEYS = [
+  'AppleLocale',
+  'AppleLanguages',
+  'AppleICUForce12HourTime',
+  'AppleICUForce24HourTime',
+];
+
+const TARGET_LOCALE_PREFS = {
+  AppleLocale: { kind: 'string', value: 'en_US' },
+  AppleLanguages: { kind: 'array', value: ['en-US'] },
+  AppleICUForce12HourTime: { kind: 'bool', value: true },
+  AppleICUForce24HourTime: { kind: 'absent' },
+};
+
+function decodeXmlEntities(text) {
+  return text
+    .replace(/&#x([0-9a-fA-F]+);/g, (_, hex) => String.fromCodePoint(parseInt(hex, 16)))
+    .replace(/&#(\d+);/g, (_, dec) => String.fromCodePoint(parseInt(dec, 10)))
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&amp;/g, '&');
+}
+
+function parsePlistXmlValue(xmlText, key) {
+  const plistMatch = xmlText.match(/<plist\b[^>]*>([\s\S]*?)<\/plist>/);
+  if (!plistMatch) {
+    throw new Error(`unexpected plist XML when reading "${key}".`);
+  }
+  const body = plistMatch[1].trim();
+  if (body === '<true/>') return { kind: 'bool', value: true };
+  if (body === '<false/>') return { kind: 'bool', value: false };
+  const intMatch = body.match(/^<integer>(-?\d+)<\/integer>$/);
+  if (intMatch) return { kind: 'int', value: Number(intMatch[1]) };
+  if (body === '<string/>') return { kind: 'string', value: '' };
+  const strMatch = body.match(/^<string>([\s\S]*)<\/string>$/);
+  if (strMatch) return { kind: 'string', value: decodeXmlEntities(strMatch[1]) };
+  if (body === '<array/>') return { kind: 'array', value: [] };
+  const arrMatch = body.match(/^<array>([\s\S]*)<\/array>$/);
+  if (arrMatch) {
+    const items = [];
+    const itemRe = /<string\/>|<string>([\s\S]*?)<\/string>/g;
+    let m;
+    while ((m = itemRe.exec(arrMatch[1])) !== null) {
+      items.push(m[1] === undefined ? '' : decodeXmlEntities(m[1]));
+    }
+    const leftover = arrMatch[1].replace(itemRe, '').trim();
+    if (leftover) {
+      throw new Error(`unsupported non-string array element in "${key}".`);
+    }
+    return { kind: 'array', value: items };
+  }
+  throw new Error(`unsupported plist value type when reading "${key}".`);
+}
+
+function readSimLocalePrefs(udid) {
+  const exported = spawnSync('xcrun', ['simctl', 'spawn', udid, 'defaults', 'export', '-g', '-'], {
+    encoding: 'utf8',
+    cwd: appRoot,
+  });
+  if (exported.status !== 0 || !exported.stdout) {
+    throw new Error(
+      `failed to export simulator global preferences: ${(exported.stderr || exported.stdout || '').trim()}`,
+    );
+  }
+  const prefs = {};
+  for (const key of LOCALE_PREF_KEYS) {
+    const extracted = spawnSync('plutil', ['-extract', key, 'xml1', '-o', '-', '-'], {
+      input: exported.stdout,
+      encoding: 'utf8',
+      cwd: appRoot,
+    });
+    if (extracted.status !== 0) {
+      const errText = `${extracted.stderr || ''}${extracted.stdout || ''}`;
+      if (/No value at that key path/i.test(errText)) {
+        prefs[key] = { kind: 'absent' };
+        continue;
+      }
+      throw new Error(`failed to read simulator preference "${key}": ${errText.trim()}`);
+    }
+    prefs[key] = parsePlistXmlValue(extracted.stdout, key);
+  }
+  return prefs;
+}
+
+function writeSimLocalePref(udid, key, entry) {
+  if (entry.kind === 'absent') {
+    const res = spawnSync('xcrun', ['simctl', 'spawn', udid, 'defaults', 'delete', '-g', key], {
+      encoding: 'utf8',
+      cwd: appRoot,
+    });
+    if (res.status !== 0 && !/does not exist|not found/i.test(`${res.stderr || ''}${res.stdout || ''}`)) {
+      throw new Error(`failed to delete simulator preference "${key}": ${(res.stderr || res.stdout || '').trim()}`);
+    }
+    return;
+  }
+  let args;
+  if (entry.kind === 'string') {
+    args = ['write', '-g', key, '-string', entry.value];
+  } else if (entry.kind === 'array') {
+    args = ['write', '-g', key, '-array', ...entry.value];
+  } else if (entry.kind === 'bool') {
+    args = ['write', '-g', key, '-bool', entry.value ? 'true' : 'false'];
+  } else if (entry.kind === 'int') {
+    args = ['write', '-g', key, '-int', String(entry.value)];
+  } else {
+    throw new Error(`unsupported simulator preference kind "${entry.kind}" for "${key}".`);
+  }
+  const res = spawnSync('xcrun', ['simctl', 'spawn', udid, 'defaults', ...args], {
+    encoding: 'utf8',
+    cwd: appRoot,
+  });
+  if (res.status !== 0) {
+    throw new Error(`failed to write simulator preference "${key}": ${(res.stderr || res.stdout || '').trim()}`);
+  }
+}
+
+function writeSimLocalePrefs(udid, prefs) {
+  for (const key of LOCALE_PREF_KEYS) {
+    writeSimLocalePref(udid, key, prefs[key]);
+  }
+}
+
+function localePrefsEqual(a, b) {
+  for (const key of LOCALE_PREF_KEYS) {
+    const x = a[key];
+    const y = b[key];
+    if (!x || !y || x.kind !== y.kind) return false;
+    if (x.kind === 'array') {
+      if (x.value.length !== y.value.length) return false;
+      for (let i = 0; i < x.value.length; i++) {
+        if (x.value[i] !== y.value[i]) return false;
+      }
+    } else if (x.kind !== 'absent' && x.value !== y.value) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function formatLocalePrefs(prefs) {
+  return LOCALE_PREF_KEYS.map((key) => {
+    const entry = prefs[key];
+    if (!entry || entry.kind === 'absent') return `${key}=unset`;
+    if (entry.kind === 'array') return `${key}=[${entry.value.join(', ')}]`;
+    return `${key}=${entry.value}`;
+  }).join(', ');
+}
+
+const sim = findSimulator(simulatorName);
+console.log(`store:shots: simulator "${sim.name}" (${sim.state}), date ${runDateLabel} (${systemTz}), clock 9:41`);
+
+const simWasBooted = sim.state === 'Booted';
+if (!simWasBooted) {
+  try {
+    bootSimulator(sim.udid, sim.name);
+  } catch (err) {
+    fail(err.message);
   }
 }
 
@@ -364,11 +538,49 @@ const commonXcodeArgs = [
 ];
 
 const startedAt = Date.now();
+
+const buildRun = spawnSync('xcodebuild', [...commonXcodeArgs, 'build-for-testing'], {
+  stdio: 'inherit',
+  cwd: appRoot,
+});
+if (buildRun.status !== 0) {
+  if (!simWasBooted) {
+    try {
+      shutdownSimulator(sim.udid, sim.name);
+    } catch {
+      // Best-effort cleanup if build fails before modifying simulator prefs.
+    }
+  }
+  fail(`xcodebuild build-for-testing failed with exit ${buildRun.status}`);
+}
+
 const previousAppearance = readSimAppearance(sim.udid);
+let previousLocalePrefs;
+try {
+  previousLocalePrefs = readSimLocalePrefs(sim.udid);
+} catch (err) {
+  fail(err.message);
+}
+
+let localePrefsModified = false;
+let statusBarTouched = false;
 let testStatus = 1;
+let runError = null;
 
 try {
+  if (!localePrefsEqual(previousLocalePrefs, TARGET_LOCALE_PREFS)) {
+    console.log(`store:shots: switching "${sim.name}" locale to en_US / 12-hour clock (was: ${formatLocalePrefs(previousLocalePrefs)})`);
+    localePrefsModified = true;
+    writeSimLocalePrefs(sim.udid, TARGET_LOCALE_PREFS);
+    rebootSimulator(sim.udid, sim.name);
+    const activePrefs = readSimLocalePrefs(sim.udid);
+    if (!localePrefsEqual(activePrefs, TARGET_LOCALE_PREFS)) {
+      throw new Error(`simulator locale did not take effect after reboot (${formatLocalePrefs(activePrefs)}).`);
+    }
+  }
+
   writeSimAppearance(sim.udid, 'light');
+  statusBarTouched = true;
   const statusBar = spawnSync(
     'xcrun',
     [
@@ -398,15 +610,7 @@ try {
     { stdio: 'inherit', cwd: appRoot },
   );
   if (statusBar.status !== 0) {
-    fail('failed to override simulator status bar.');
-  }
-
-  const buildRun = spawnSync('xcodebuild', [...commonXcodeArgs, 'build-for-testing'], {
-    stdio: 'inherit',
-    cwd: appRoot,
-  });
-  if (buildRun.status !== 0) {
-    fail(`xcodebuild build-for-testing failed with exit ${buildRun.status}`);
+    throw new Error('failed to override simulator status bar.');
   }
 
   // Uninstall only the isolated UITest bundle so com.example.glp1companion is never touched.
@@ -433,11 +637,56 @@ try {
     },
   );
   testStatus = testRun.status ?? 1;
+} catch (err) {
+  runError = err;
 } finally {
-  spawnSync('xcrun', ['simctl', 'status_bar', sim.udid, 'clear'], { stdio: 'ignore', cwd: appRoot });
-  if (previousAppearance) {
-    writeSimAppearance(sim.udid, previousAppearance);
+  if (statusBarTouched) {
+    spawnSync('xcrun', ['simctl', 'status_bar', sim.udid, 'clear'], { stdio: 'ignore', cwd: appRoot });
   }
+  if (localePrefsModified) {
+    try {
+      bootSimulator(sim.udid, sim.name);
+      writeSimLocalePrefs(sim.udid, previousLocalePrefs);
+      if (previousAppearance) {
+        writeSimAppearance(sim.udid, previousAppearance);
+      }
+      if (simWasBooted) {
+        rebootSimulator(sim.udid, sim.name);
+        if (previousAppearance) {
+          writeSimAppearance(sim.udid, previousAppearance);
+        }
+        const restoredPrefs = readSimLocalePrefs(sim.udid);
+        if (!localePrefsEqual(restoredPrefs, previousLocalePrefs)) {
+          throw new Error(`restored preferences mismatch (${formatLocalePrefs(restoredPrefs)})`);
+        }
+      } else {
+        const restoredPrefs = readSimLocalePrefs(sim.udid);
+        if (!localePrefsEqual(restoredPrefs, previousLocalePrefs)) {
+          throw new Error(`restored preferences mismatch (${formatLocalePrefs(restoredPrefs)})`);
+        }
+        shutdownSimulator(sim.udid, sim.name);
+      }
+      console.log(`store:shots: restored "${sim.name}" locale (${formatLocalePrefs(previousLocalePrefs)})`);
+    } catch (restoreErr) {
+      console.error(`store:shots: failed to restore simulator locale preferences: ${restoreErr.message}`);
+      if (!runError) runError = restoreErr;
+    }
+  } else {
+    if (previousAppearance) {
+      writeSimAppearance(sim.udid, previousAppearance);
+    }
+    if (!simWasBooted) {
+      try {
+        shutdownSimulator(sim.udid, sim.name);
+      } catch {
+        // Ignore best-effort shutdown error when simulator was not modified.
+      }
+    }
+  }
+}
+
+if (runError) {
+  fail(runError.message);
 }
 
 if (testStatus !== 0) {
