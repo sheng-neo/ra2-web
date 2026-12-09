@@ -41,11 +41,15 @@ cd ~/dev/ra2-web && claude --dangerously-skip-permissions
 7. 打回时写具体、可核对的要求。
 
 ## 合并和推送
-- 过关的：把工作分支 rebase 到主线最新提交上，重跑七项检查，然后 `git push origin HEAD:refs/heads/claude/blissful-feynman-c3mt5f`。只推这一条分支，不强推，不开 PR，不推工人分支。
+- 过关的：把工作分支 rebase 到主线最新提交上，重跑七项检查（这时红线检查的基准用**主线最新提交**，不要用任务卡开工时的旧基准：主线上云端调度改过的红线文件会被误算成工人改的），然后 `git push origin HEAD:refs/heads/claude/blissful-feynman-c3mt5f`。只推这一条分支，不强推，不开 PR，不推工人分支。
 - 提交信息用英文，结尾加这两行：
   `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`
   `Claude-Session: https://claude.ai/code/session_017MAD1rx7CF2jvN4eMy7SYZ`
 - 仓库是公开的：提交里不能有本机路径（`/Users/...`）、人名、账号、令牌。推送前 `git grep -n "/Users/" -- ventures/glp1` 必须为空。
+
+## 云端调度后来加的决定（2026-12-09）
+- 负责人决定先出**免费测试版**：不请药师审核、不找律师、不设使用计数服务器。构建上架版时**不要**设 `VITE_COUNT_URL`。
+- 任务卡排队：T004 → T005（截图）→ T006（无障碍）→ T007（应用里的隐私政策）。T007 可以和 T005、T006 并行做，合并排在后面。
 
 ## 现在要做的
 1. **T004（苹果端导出文件）**：两个工人都已交活，在 `/Users/job/dev/ra2-web-T004`，分支 `work/T004`，最新提交 `27484ee`，基准提交 `a0c0b83`。只差验收。按上面的步骤验收；这张卡特别要核对：`ios/App/App/PrivacyInfo.xcprivacy` 在构建出的 `App.app` 里，内容只声明真正用到的 API；导出、关闭分享面板后缓存目录 `Library/Caches/exports` 是空的；导出的备份存到「文件」后，删除全部数据再从文件恢复，数据完整回来。过关就合并推送。
