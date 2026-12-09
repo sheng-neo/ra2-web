@@ -1,6 +1,6 @@
 {
-  "name": "GLP-1 companion",
-  "short_name": "GLP-1",
+  "name": "PlainDose",
+  "short_name": "PlainDose",
   "lang": "en",
   "start_url": "/",
   "display": "standalone",

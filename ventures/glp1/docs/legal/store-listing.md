@@ -15,7 +15,7 @@ Rules for every line of store text: plain words, no exclamation marks, no claims
 
 | Field | Limit | Text | Length |
 |---|---|---|---|
-| App name | 30 | `[APP NAME]: GLP-1 Tracker` | 15 plus the name, so the name can have up to 15 characters |
+| App name | 30 | `PlainDose: GLP-1 Tracker` | 15 plus the name, so the name can have up to 15 characters |
 | Subtitle | 30 | `Semaglutide & tirzepatide log` | 29 |
 | Keywords | 100 | `glp1,orforglipron,liraglutide,pill,shot,injection,oral,weekly,reminder,medication,weight,symptom` | 96 |
 
@@ -39,13 +39,13 @@ Notes:
 
 | Field | Limit | Text | Length |
 |---|---|---|---|
-| App name | 30 | `[APP NAME]: GLP-1 Tracker` | 15 plus the name |
+| App name | 30 | `PlainDose: GLP-1 Tracker` | 15 plus the name |
 | Short description | 80 | `Log GLP-1 shots and pills, weight and side effects. No sign-up. Export any time.` | 80 |
 
 **Long description (limit 4,000 characters):**
 
 ```text
-[APP NAME] is a simple log for people who take a GLP-1 medication, by injection or by pill.
+PlainDose is a simple log for people who take a GLP-1 medication, by injection or by pill.
 
 WHAT YOU CAN DO
 • Log each shot or pill in a few taps
@@ -61,16 +61,16 @@ NO SIGN-UP
 You do not need an account. Your records are stored on your phone. There are no ads.
 
 OUR THREE PROMISES
-1. Free features stay free. Everything in the list above is free. It will stay free for as long as we run [APP NAME]. Features we release before a paid plan goes on sale join the free list. Features on the free list will not move into a paid plan.
+1. Free features stay free. Everything in the list above is free. It will stay free for as long as we run PlainDose. Features we release before a paid plan goes on sale join the free list. Features on the free list will not move into a paid plan.
 2. Fair billing. There is no paid plan today. We plan to sell a paid plan called Pro later, at a planned price of $29.99 a year. It will have no free trial that turns into a charge on its own. At any one time, in the same app store, every new subscriber to the same plan pays the same price. The only exception is a founder price for a limited number of places. As long as your subscription does not lapse, your renewal price will not be higher than the price you first paid. The app will remind you 14 days before a yearly plan renews.
-3. Your data is yours. You can export all your records at any time, without signing up. If we ever stop running [APP NAME], we will give 90 days' notice first, and export will keep working during those 90 days.
+3. Your data is yours. You can export all your records at any time, without signing up. If we ever stop running PlainDose, we will give 90 days' notice first, and export will keep working during those 90 days.
 If a law or an app store review requires us to change something here, we will do it and write down the reason. The full page, with a change log, is here: [PROMISE PAGE URL]
 
 WHICH MEDICATIONS
-You can log any GLP-1 medication, taken as a shot or as a pill. This includes semaglutide, tirzepatide, liraglutide and orforglipron. In the United States these are sold under brand names such as Wegovy, Ozempic, Zepbound, Mounjaro, Rybelsus, Saxenda and Foundayo. Brand names are used here only to help you find your medication. They are trademarks of their owners. [APP NAME] is not affiliated with, endorsed by or sponsored by any drug maker.
+You can log any GLP-1 medication, taken as a shot or as a pill. This includes semaglutide, tirzepatide, liraglutide and orforglipron. In the United States these are sold under brand names such as Wegovy, Ozempic, Zepbound, Mounjaro, Rybelsus, Saxenda and Foundayo. Brand names are used here only to help you find your medication. They are trademarks of their owners. PlainDose is not affiliated with, endorsed by or sponsored by any drug maker.
 
 WHAT THIS APP IS NOT
-[APP NAME] is a logging tool. It is not a medical device. It does not diagnose, treat, cure or prevent any condition. It does not give medical advice, and it does not tell you what dose to take. The estimated medication level chart is an estimate based on numbers from US prescribing information. It is not a measurement, and it cannot be used to adjust your dose. Talk to your doctor before you make decisions about your medication. If you think you have a medical emergency, call 911.
+PlainDose is a logging tool. It is not a medical device. It does not diagnose, treat, cure or prevent any condition. It does not give medical advice, and it does not tell you what dose to take. The estimated medication level chart is an estimate based on numbers from US prescribing information. It is not a measurement, and it cannot be used to adjust your dose. Talk to your doctor before you make decisions about your medication. If you think you have a medical emergency, call 911.
 
 PRIVACY
 • No account
@@ -84,7 +84,7 @@ FOR ADULTS
 This app is for people 18 and older.
 
 WHO MAKES IT
-[APP NAME] is made by [COMPANY LEGAL NAME], a small independent company registered in Hong Kong.
+PlainDose is made by [COMPANY LEGAL NAME], a small independent company registered in Hong Kong.
 Questions: [CONTACT EMAIL]
 ```
 
@@ -92,7 +92,7 @@ Questions: [CONTACT EMAIL]
 
 ```text
 WHICH MEDICATIONS
-You can log any GLP-1 medication, taken as a shot or as a pill. This includes semaglutide, tirzepatide, liraglutide and orforglipron. [APP NAME] is not affiliated with, endorsed by or sponsored by any drug maker.
+You can log any GLP-1 medication, taken as a shot or as a pill. This includes semaglutide, tirzepatide, liraglutide and orforglipron. PlainDose is not affiliated with, endorsed by or sponsored by any drug maker.
 ```
 
 Notes:
@@ -194,7 +194,7 @@ Google's health policy expects an app that is not a medical device to say so in 
 
 ## 7. Before you submit
 
-- [ ] [APP NAME] has 15 characters or fewer, or the name pattern is shortened
+- [ ] PlainDose has 15 characters or fewer, or the name pattern is shortened
 - [ ] Every placeholder in the description is filled in, and each link opens
 - [ ] The privacy policy and the consumer health data privacy policy are live at their links
 - [ ] The answers in sections 4 to 6 were checked again against the build being submitted

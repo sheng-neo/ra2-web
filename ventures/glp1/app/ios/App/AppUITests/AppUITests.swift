@@ -30,7 +30,7 @@ final class AppUITests: XCTestCase {
         app.launchArguments = args
         app.launch()
         waitUntilExists(
-            app.staticTexts["Hi, I'm your GLP-1 companion"],
+            app.staticTexts["Welcome to PlainDose"],
             timeout: defaultTimeout,
             message: "Expected fresh launch to open the setup welcome screen"
         )
@@ -534,7 +534,7 @@ final class AppUITests: XCTestCase {
 
         waitUntilExists(app.staticTexts["Today's log"], message: "Relaunch should open directly on Today")
         XCTAssertFalse(
-            app.staticTexts["Hi, I'm your GLP-1 companion"].exists,
+            app.staticTexts["Welcome to PlainDose"].exists,
             "Relaunch should not return to onboarding"
         )
         assertLoggedShotAndWeightInTodaysLog(doseText: "2.5 mg", weightText: "194.5")
@@ -1321,7 +1321,7 @@ final class AppUITests: XCTestCase {
         }
         tapWhenReady(redoButton, message: "Change medication or redo setup button should be tappable on Me")
 
-        waitUntilExists(app.staticTexts["Hi, I'm your GLP-1 companion"], message: "Redo setup should open step 1")
+        waitUntilExists(app.staticTexts["Welcome to PlainDose"], message: "Redo setup should open step 1")
         tapWhenReady(app.buttons["Next"], message: "Next button should appear on redo step 1")
 
         waitUntilExists(app.staticTexts["Which medication do you take?"], message: "Redo step 2 (medication) should open")

@@ -598,7 +598,7 @@ describe('launch build: setup', () => {
   const first = visibleText(renderToStaticMarkup(createElement(Onboarding, { existing: null })));
 
   it('starts in English with no language picker and no Chinese', () => {
-    expect(first).toContain("Hi, I'm your GLP-1 companion");
+    expect(first).toContain('Welcome to PlainDose');
     expect(first).not.toMatch(/Language|简体中文|繁體中文/);
     expect(copyProblems(first)).toEqual([]);
   });

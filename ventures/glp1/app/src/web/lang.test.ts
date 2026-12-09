@@ -229,7 +229,7 @@ describe('screens follow the profile language', () => {
 
   it('first-time setup starts in English; redoing setup keeps a Chinese profile in Chinese', () => {
     const fresh = visibleText(renderToStaticMarkup(createElement(Onboarding, { existing: null })));
-    expect(fresh).toContain("Hi, I'm your GLP-1 companion");
+    expect(fresh).toContain('Welcome to PlainDose');
     expect(fresh).toContain('United States');
     expect(copyProblems(fresh.replace('简体中文', '').replace('繁體中文', ''))).toEqual([]);
     const redo = visibleText(renderToStaticMarkup(createElement(Onboarding, { existing: { ...legacy, onboardedAt: null } })));

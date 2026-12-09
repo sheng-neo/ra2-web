@@ -1,6 +1,6 @@
 # Privacy policy
 
-[APP NAME] · Last updated: [EFFECTIVE DATE]
+PlainDose · Last updated: [EFFECTIVE DATE]
 
 **Short version: we do not collect any data. Your records stay in the app on your phone.**
 

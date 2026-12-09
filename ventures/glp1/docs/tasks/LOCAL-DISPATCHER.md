@@ -51,6 +51,13 @@ cd ~/dev/ra2-web && claude --dangerously-skip-permissions
 - 负责人决定先出**免费测试版**：不请药师审核、不找律师、不设使用计数服务器。构建上架版时**不要**设 `VITE_COUNT_URL`。
 - 任务卡排队：T004 → T005（截图）→ T006（无障碍）→ T007（应用里的隐私政策）。T007 可以和 T005、T006 并行做，合并排在后面。
 
+## 应用名定了：PlainDose（2026-12-09）
+- 云端调度已在主线上把占位名「GLP-1 companion」换成 **PlainDose**：界面文字（欢迎页标题现在是 `Welcome to PlainDose`）、网页标题、`capacitor.config.ts` 的 `appName`、`Info.plist` 的显示名、三处界面测试里的欢迎页断言。云端跑不了苹果构建，所以**你下一次合并前要在主线最新提交上跑一遍 `pnpm native:sync && pnpm native:test`**，名字相关的断言有漏改就修（只改 `ios/` 下的测试），并确认模拟器主屏上图标下面显示 PlainDose。
+- 进行中的工作分支 rebase 到主线时，`AppUITests.swift` 可能有小冲突，以主线的新名字为准。
+- T005 的截图配字里的名字跟着变；T007 的 `release:check` 不再需要查 `[APP NAME]` 以外的变化，照卡做。
+- 应用 ID 仍是占位 `com.example.glp1companion`，等负责人在苹果后台建好应用后再换，不要自己起。
+- 联系邮箱由负责人提供，只在打包时用 `VITE_CONTACT_EMAIL` 传入，不进仓库。
+
 ## 现在要做的
 1. **T004（苹果端导出文件）**：两个工人都已交活，在 `/Users/job/dev/ra2-web-T004`，分支 `work/T004`，最新提交 `27484ee`，基准提交 `a0c0b83`。只差验收。按上面的步骤验收；这张卡特别要核对：`ios/App/App/PrivacyInfo.xcprivacy` 在构建出的 `App.app` 里，内容只声明真正用到的 API；导出、关闭分享面板后缓存目录 `Library/Caches/exports` 是空的；导出的备份存到「文件」后，删除全部数据再从文件恢复，数据完整回来。过关就合并推送。
 2. 然后每隔 30 分钟 `git fetch` 一次主线，看 `ventures/glp1/docs/tasks/` 有没有新的「状态：待做」的任务卡（云端调度会写），有就按卡开工。

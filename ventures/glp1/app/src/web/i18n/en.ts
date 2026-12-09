@@ -13,8 +13,8 @@ import type { Msg } from './translate';
 
 export const en = {
   // ── App shell ──
-  'app.title': 'GLP-1 companion',
-  'app.shortTitle': 'GLP-1 companion',
+  'app.title': 'PlainDose',
+  'app.shortTitle': 'PlainDose',
   // The Chinese description promises results (muscle, no regain). The English one only says what the app does.
   'app.description': 'A GLP-1 medication companion. Log your shots or pills, your weight and how you feel.',
   'app.loading': 'Loading…',
@@ -50,7 +50,7 @@ export const en = {
   'onb.under18.stopBodySaved': 'You need to be 18 or older to use this app, so setup stops here. The records you saved before are still on this phone. "Delete all data" removes them, along with any counts this phone has shared.',
   'onb.under18.restart': 'Start over',
   'onb.back': 'Back',
-  'onb.hello.title': "Hi, I'm your GLP-1 companion",
+  'onb.hello.title': 'Welcome to PlainDose',
   // The Chinese line also promises results (muscle, no regain). The English line only says what you can log.
   'onb.hello.sub': 'Log your shots or pills, your weight and how you feel. No sign-up. Setup takes about 90 seconds.',
   // Used where food and protein are hidden. In English the two lines are the same.
