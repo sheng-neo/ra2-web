@@ -1,3 +1,7 @@
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { DEFAULT_CONTACT, PrivacyDocument } from './src/web/components/PrivacyPolicy';
+import { translator } from './src/web/i18n/translate';
 import { loadEnv } from 'vite';
 import { defineConfig } from 'vitest/config';
 import react from '@vitejs/plugin-react';
@@ -21,7 +25,16 @@ export default defineConfig(({ mode }) => {
   parseCountUrl(env.VITE_COUNT_URL);
   const launch = profile === 'launch';
   return {
-    plugins: [react()],
+    plugins: [
+      react(),
+      launch && {
+        name: 'privacy-page',
+        generateBundle() {
+          const page = createElement(PrivacyDocument, { t: translator('en'), email: env.VITE_CONTACT_EMAIL || DEFAULT_CONTACT });
+          this.emitFile({ type: 'asset', fileName: 'privacy.html', source: '<!doctype html>\n' + renderToStaticMarkup(page) });
+        },
+      },
+    ],
     server: {
       port: 5180,
       // The launch build has no server calls, so its dev server forwards nothing.

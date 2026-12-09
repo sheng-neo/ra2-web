@@ -5,6 +5,8 @@ import { htmlLang, langOrDefault, type Lang } from '../core/i18n';
 import type { Profile } from '../core/types';
 import { GuideSheet } from './components/GuideSheet';
 import { InputBar } from './components/InputBar';
+import { DEFAULT_CONTACT, PrivacyPolicy } from './components/PrivacyPolicy';
+import { ReadingSheet } from './components/ReadingSheet';
 import { Sheets } from './components/Sheets';
 import { TriageModal } from './components/TriageModal';
 import { Toast } from './components/ui';
@@ -18,7 +20,7 @@ import { updateProfile } from './actions';
 import { features } from './features';
 import { I18nProvider, translate, useT } from './i18n';
 import { flushPendingFocusRestore } from './modal';
-import { useUi, type UiState } from './store';
+import { setUi, useUi, type UiState } from './store';
 import { useDerived, useNow, useProfile, useRecords } from './useData';
 
 const TABS = ['today', 'trends', 'ask', 'me'] as const;
@@ -33,7 +35,9 @@ export function visibleModals(
   f: Pick<Features, 'foodAndProtein' | 'workouts' | 'copingCards' | 'triageDetailCards' | 'guideWarningSigns'>,
   copingExists: (id: string) => boolean,
 ) {
+  const privacyOpen = ui.sheet === 'privacy';
   const sheetOpen =
+    privacyOpen ||
     ui.sheet === 'dose' ||
     ui.sheet === 'weight' ||
     ui.sheet === 'symptom' ||
@@ -43,8 +47,8 @@ export function visibleModals(
   const triageOpen = Boolean(ui.triage && alertHits(ui.triage.hits, f.triageDetailCards).length > 0);
   const guideOpen = Boolean(f.guideWarningSigns && ui.guide);
   const hasModal = sheetOpen || copingOpen || triageOpen || guideOpen || ui.localSheets > 0;
-  const sheetObscured = triageOpen || guideOpen;
-  return { sheetOpen, copingOpen, triageOpen, guideOpen, hasModal, sheetObscured };
+  const sheetObscured = triageOpen || guideOpen || privacyOpen;
+  return { privacyOpen, sheetOpen, copingOpen, triageOpen, guideOpen, hasModal, sheetObscured };
 }
 
 /**
@@ -75,7 +79,7 @@ function Main({ profile }: { profile: Profile }) {
   const rec = useRecords();
   const d = useDerived(profile, rec, now);
   const ui = useUi();
-  const { hasModal, sheetObscured } = visibleModals(
+  const { privacyOpen, triageOpen, guideOpen, hasModal, sheetObscured } = visibleModals(
     ui,
     {
       foodAndProtein: features.foodAndProtein,
@@ -120,6 +124,11 @@ function Main({ profile }: { profile: Profile }) {
         <div id="modal-host" />
         <Toast />
       </div>
+      {privacyOpen && (
+        <ReadingSheet title={t('privacy.title')} onClose={() => setUi({ sheet: null })} obscured={triageOpen || guideOpen}>
+          <PrivacyPolicy t={t} email={import.meta.env.VITE_CONTACT_EMAIL || DEFAULT_CONTACT} />
+        </ReadingSheet>
+      )}
       <TriageModal profile={profile} />
       {features.guideWarningSigns && <GuideSheet profile={profile} />}
     </div>

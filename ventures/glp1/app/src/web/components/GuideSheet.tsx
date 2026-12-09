@@ -1,10 +1,9 @@
 import { brandLabel, drugById } from '../../core/catalog';
 import { listNames } from '../../core/i18n';
-import { useCallback, useRef } from 'react';
 import { guideChoice, guideDated, guideOverdose, type GuideSection, type MedGuide } from '../../core/medGuide';
 import type { Profile } from '../../core/types';
 import { useT } from '../i18n';
-import { useModalFocus, useScrollLock } from '../modal';
+import { ReadingSheet } from './ReadingSheet';
 import { setUi, useUi } from '../store';
 
 /**
@@ -21,42 +20,20 @@ import { setUi, useUi } from '../store';
 export function GuideSheet({ profile }: { profile: Profile }) {
   const { guide } = useUi();
   const t = useT();
-  const sheetRef = useRef<HTMLDivElement>(null);
-  const titleRef = useRef<HTMLHeadingElement>(null);
-  const close = useCallback(() => setUi({ guide: false }), []);
-  // The sheet holds safety text and may lie over an alert: Escape closes it, focus lands on its title, and the page underneath stays locked.
-  useScrollLock(guide);
-  useModalFocus(guide, sheetRef, titleRef, { onEscape: close, layer: 3 });
   if (!guide) return null;
   const reg = profile.regimen;
   const choice = guideChoice(reg, profile.region);
   const drug = reg ? drugById(reg.drugId) : null;
   return (
-    <div className="sheet-backdrop over-alert" onClick={close}>
-      <div ref={sheetRef} className="sheet guide" role="dialog" aria-modal="true" aria-label={t('guide.title')} onClick={(e) => e.stopPropagation()}>
-        <div className="sheet-head">
-          <h2 ref={titleRef} tabIndex={-1}>
-            {t('guide.title')}
-          </h2>
-          <button type="button" className="icon-btn" aria-label={t('common.close')} onClick={close}>
-            ✕
-          </button>
-        </div>
-        <div className="sheet-body">
-          {choice.kind === 'guide' && drug ? (
-            <GuideText guide={choice.guide} brand={brandLabel(drug, choice.brand, t.lang)} />
-          ) : choice.kind === 'chooseBrand' && drug ? (
-            <p>{t('guide.chooseBrand', { brands: listNames(choice.brands.map((b) => brandLabel(drug, b, t.lang)), t.lang), button: t('me.med.change') })}</p>
-          ) : (
-            <p>{reg ? t('guide.none') : t('dose.setupFirst')}</p>
-          )}
-          {/* The list is several screens long: a way out at its end too. */}
-          <button className="btn block guide-close" type="button" onClick={close}>
-            {t('common.close')}
-          </button>
-        </div>
-      </div>
-    </div>
+    <ReadingSheet title={t('guide.title')} onClose={() => setUi({ guide: false })} overAlert>
+      {choice.kind === 'guide' && drug ? (
+        <GuideText guide={choice.guide} brand={brandLabel(drug, choice.brand, t.lang)} />
+      ) : choice.kind === 'chooseBrand' && drug ? (
+        <p>{t('guide.chooseBrand', { brands: listNames(choice.brands.map((b) => brandLabel(drug, b, t.lang)), t.lang), button: t('me.med.change') })}</p>
+      ) : (
+        <p>{reg ? t('guide.none') : t('dose.setupFirst')}</p>
+      )}
+    </ReadingSheet>
   );
 }
 

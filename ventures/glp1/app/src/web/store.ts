@@ -5,7 +5,7 @@ import { useSyncExternalStore } from 'react';
 import type { TriageHit } from '../core/triage';
 import type { MsgRef } from './i18n/translate';
 
-export type SheetName = 'dose' | 'weight' | 'symptom' | 'food' | 'workout' | null;
+export type SheetName = 'dose' | 'weight' | 'symptom' | 'food' | 'workout' | 'privacy' | null;
 
 export interface UiState {
   /** The message is kept as a key and turned into text when it is shown, in the language of the screen. */

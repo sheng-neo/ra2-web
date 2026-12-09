@@ -9,6 +9,7 @@ import type { CourseStatus, Profile } from '../../core/types';
 import { fmtWeight, unitLabel, weightUnitsFor } from '../../core/units';
 import { setCourseStatus, updateProfile } from '../actions';
 import { CountsCard } from '../components/Counts';
+import { ReadingRow } from '../components/ReadingSheet';
 import { ProCard } from '../components/ProCard';
 import { Card, Chips } from '../components/ui';
 import { WipeButton } from '../components/WipeButton';
@@ -126,16 +127,8 @@ export function Me({ profile, d, onRedoSetup }: { profile: Profile; d: Derived; 
         />
       </Card>
 
-      {features.guideWarningSigns && (
-        <Card>
-          <button className="card-btn row-link" onClick={() => setUi({ guide: true })}>
-            <h3>{t('guide.title')}</h3>
-            <span className="muted" aria-hidden="true">
-              ›
-            </span>
-          </button>
-        </Card>
-      )}
+      {features.guideWarningSigns && <ReadingRow title={t('guide.title')} onOpen={() => setUi({ guide: true })} />}
+      <ReadingRow title={t('privacy.title')} onOpen={() => setUi({ sheet: 'privacy' })} />
 
       <Card>
         <h3>{t('me.reminder.title')}</h3>

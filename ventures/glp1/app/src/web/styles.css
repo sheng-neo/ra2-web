@@ -1017,6 +1017,10 @@ label.check input {
   overflow-wrap: anywhere;
   user-select: all;
 }
+/* Full-screen reading sheets cover ordinary sheets and toasts. Only the medication guide covers alerts. */
+.sheet-backdrop.privacy {
+  z-index: 35;
+}
 /* The warning signs from the Medication Guide. The sheet lies over an alert, and fills the height so a long list reads like a page. */
 .sheet-backdrop.over-alert {
   z-index: 50;
@@ -1080,4 +1084,11 @@ label.check input {
 .reminder-phone h4 {
   font-size: 0.95em;
   margin: 0 0 0.35em;
+}
+
+.privacy-policy {
+  overflow-wrap: anywhere;
+}
+.privacy-policy section + section {
+  margin-top: 1rem;
 }

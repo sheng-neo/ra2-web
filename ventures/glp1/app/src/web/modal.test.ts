@@ -140,6 +140,22 @@ describe('full build rendering: mild diarrhea, FoodSheet Undo toast, and Today c
     expect(markup).toContain('Nausea, feeling like throwing up');
   });
 
+  it('isolates the policy from the page and toast, and leaves a covering alert accessible', () => {
+    setUi({ sheet: 'privacy' });
+    const policy = renderToStaticMarkup(createElement(Screens, { profile }));
+    expect(policy).toMatch(/<div class="app-content"[^>]*aria-hidden="true"[^>]*inert=""/);
+    expect(policy).toMatch(/<div class="sheets-layer"[^>]*aria-hidden="true"[^>]*inert=""/);
+    expect(policy).toContain('<div class="sheet-backdrop privacy">');
+    expect(policy).toContain('aria-label="Privacy policy"');
+
+    setUi({ triage: { hits: [{ id: 'chest_or_faint', level: 'emergency' }], rowId: null } });
+    const covered = renderToStaticMarkup(createElement(Screens, { profile }));
+    expect(covered).toMatch(/<div class="sheet-backdrop privacy"[^>]*inert=""[^>]*aria-hidden="true"/);
+    const alert = covered.match(/<div[^>]*role="alertdialog"[^>]*>/)?.[0];
+    expect(alert).toBeDefined();
+    expect(alert).not.toMatch(/inert|aria-hidden/);
+  });
+
   it('keeps the Undo toast outside the inert page while FoodSheet is open, and hides it behind an alert', () => {
     setUi({
       sheet: 'food',

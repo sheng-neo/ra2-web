@@ -240,6 +240,10 @@ describe('launch build: danger symptoms', () => {
   });
 });
 
+it('shows the privacy policy entry on Me before a medication is chosen', () => {
+  expect(screens({ ...english, regimen: null }).me).toContain('Privacy policy');
+});
+
 describe('launch build: warning signs in the Medication Guide', () => {
   const sheet = (profile: Profile): string => {
     setUi({ guide: true });
