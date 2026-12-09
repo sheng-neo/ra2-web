@@ -42,6 +42,7 @@ const EXPECTED_TESTS = [
   { scenario: '15', name: 'test15_exportCalendarOpensShareSheetAndDismisses' },
   { scenario: '16', name: 'test16_alertAndCrisisFocusTitleAndBlockBackground' },
   { scenario: '17', name: 'test17_largestDynamicTypeAlertCrisisAndGuide' },
+  { scenario: '18', name: 'test18_privacyPolicySheetOpensScrollsAndCloses' },
 ];
 
 const BATCH_DENY_NAMES = new Set(['test11_phoneRemindersDenyShowsDeniedAndStaysOff']);
@@ -303,7 +304,7 @@ try {
   buildStatus = buildRun.status ?? 1;
 
   if (buildStatus === 0) {
-    // Batch 1 (tests 01..10, 12..16): fresh notification authorization state so test09 sees the system prompt.
+    // Batch 1 (tests 01..10, 12..16, 18): fresh notification authorization state so test09 sees the system prompt.
     resetUITestBundlePermissions(sim.udid);
     const mainRun = spawnSync(
       'xcodebuild',

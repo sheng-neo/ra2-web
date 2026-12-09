@@ -293,6 +293,18 @@ final class AppUITests: XCTestCase {
             .firstMatch
     }
 
+    private func privacyDialogElement() -> XCUIElement {
+        app.otherElements
+            .matching(
+                NSPredicate(
+                    format: "label == %@ OR label BEGINSWITH %@",
+                    "Privacy policy",
+                    "Privacy policy, "
+                )
+            )
+            .firstMatch
+    }
+
     // MARK: - Shared Flows
 
     private func completeSetupUSZepbound(
@@ -343,6 +355,19 @@ final class AppUITests: XCTestCase {
 
         waitUntilExists(app.staticTexts["Today's log"], message: "Today screen should load after finishing setup")
         waitUntilExists(app.buttons["Log shot"], message: "Log shot quick action should be visible on Today")
+    }
+
+    private func completeSetupSkippingMedication() {
+        tapWhenReady(app.buttons["Next"], message: "Next button should appear on setup step 1")
+        waitUntilExists(app.staticTexts["Which medication do you take?"], message: "Setup step 2 (medication) should open")
+        tapWhenReady(app.buttons["Skip"], message: "Skip button should appear on medication step")
+        waitUntilExists(app.staticTexts["Your weight"], message: "Setup step 3 (weight) should open")
+        tapWhenReady(app.buttons["Next"], message: "Next button on weight step should be tappable")
+        waitUntilExists(app.staticTexts["A few safety questions"], message: "Setup step 4 (safety) should open")
+        tapWhenReady(app.buttons["Next"], message: "Next button on safety step should be tappable")
+        waitUntilExists(app.staticTexts["Three quick questions"], message: "Setup step 5 (three quick questions) should open")
+        tapWhenReady(app.buttons["Start"], message: "Start button on final setup step should be tappable")
+        waitUntilExists(app.staticTexts["Today's log"], message: "Today screen should load after finishing setup")
     }
 
     private func logShotAndWeightOnToday(weightText: String = "194.5") {
@@ -2513,6 +2538,106 @@ final class AppUITests: XCTestCase {
 
         tapWhenReady(gotIt, message: "Got it should dismiss crisis card under AX5")
         waitUntilNotExists(alertCard, message: "Crisis card should close under AX5")
+    }
+
+    // MARK: - 18. Me -> Privacy policy: focus lands on heading, background blocked, scroll to Contact & Close, close returns to Me
+
+    func test18_privacyPolicySheetOpensScrollsAndCloses() {
+        launchFresh()
+        completeSetupSkippingMedication()
+
+        tapWhenReady(app.buttons["Me"], message: "Me tab should be tappable")
+        let webView = app.webViews.firstMatch
+        let openPrivacyButton = app.buttons["Privacy policy"]
+        waitUntilExists(openPrivacyButton, message: "Privacy policy row should appear under Me")
+        if !openPrivacyButton.isHittable && webView.exists {
+            scrollUntilHittable(openPrivacyButton, in: webView, maxSwipes: 6)
+        }
+        let privacyRowYBefore = openPrivacyButton.frame.minY
+        tapWhenReady(openPrivacyButton, message: "Privacy policy row should be tappable under Me")
+
+        let privacyDialog = privacyDialogElement()
+        waitUntilExists(privacyDialog, message: "Privacy policy dialog should appear")
+        let privacyTitle = headingElement(in: privacyDialog, label: "Privacy policy", level: "2")
+        waitUntilExists(privacyTitle, message: "Privacy policy heading should appear inside dialog")
+        let updatedLine = privacyDialog.staticTexts["PlainDose · Last updated: [EFFECTIVE DATE]"]
+        waitUntilExists(updatedLine, message: "Privacy policy app title and date line should appear")
+
+        let closeButtons = privacyDialog.buttons.matching(NSPredicate(format: "label == %@", "Close"))
+        let topClose = closeButtons.firstMatch
+        waitUntilExists(topClose, message: "Top Close button should appear in Privacy policy header")
+        waitUntil(timeout: 5, message: "Accessibility focus should land exclusively on the Privacy policy heading") {
+            privacyTitle.hasFocus && !topClose.hasFocus
+        }
+
+        XCTAssertFalse(app.buttons["Today"].exists, "Today tab behind Privacy policy sheet must not be reachable")
+        XCTAssertFalse(app.buttons["Trends"].exists, "Trends tab behind Privacy policy sheet must not be reachable")
+        XCTAssertFalse(app.buttons["Questions"].exists, "Questions tab behind Privacy policy sheet must not be reachable")
+        XCTAssertFalse(app.buttons["Me"].exists, "Me tab behind Privacy policy sheet must not be reachable")
+        XCTAssertFalse(app.buttons["Privacy policy"].exists, "Privacy policy row behind sheet must not be reachable")
+        XCTAssertFalse(app.staticTexts["Backup and export"].exists, "Me content behind Privacy policy sheet must not be reachable")
+
+        let windowFrame = app.windows.firstMatch.frame
+        let contactHeading = privacyDialog.staticTexts["Contact"]
+        let contactEmail = privacyDialog.staticTexts["[CONTACT EMAIL]"]
+
+        var reachedBottom = false
+        for _ in 0..<15 {
+            let count = closeButtons.count
+            if count >= 2 && contactHeading.exists && contactEmail.exists {
+                let bottomClose = closeButtons.element(boundBy: count - 1)
+                let headerBottom = max(privacyTitle.frame.maxY, topClose.frame.maxY)
+                let contactFrame = contactHeading.frame
+                let emailFrame = contactEmail.frame
+                let bottomCloseFrame = bottomClose.frame
+
+                let contactVisible =
+                    contactFrame.width > 0 &&
+                    contactFrame.height > 0 &&
+                    contactFrame.minX >= windowFrame.minX &&
+                    contactFrame.maxX <= windowFrame.maxX &&
+                    contactFrame.minY >= headerBottom &&
+                    contactFrame.maxY <= bottomCloseFrame.minY
+                let emailVisible =
+                    emailFrame.width > 0 &&
+                    emailFrame.height > 0 &&
+                    emailFrame.minX >= windowFrame.minX &&
+                    emailFrame.maxX <= windowFrame.maxX &&
+                    emailFrame.minY >= headerBottom &&
+                    emailFrame.maxY <= bottomCloseFrame.minY
+                let bottomCloseVisible =
+                    bottomClose.exists &&
+                    bottomClose.isHittable &&
+                    bottomCloseFrame.minY >= headerBottom &&
+                    bottomCloseFrame.maxY <= windowFrame.maxY
+
+                if contactVisible && emailVisible && bottomCloseVisible {
+                    reachedBottom = true
+                    break
+                }
+            }
+            webView.swipeUp(velocity: XCUIGestureVelocity(6000))
+        }
+
+        XCTAssertTrue(
+            reachedBottom,
+            "Should scroll to the bottom of Privacy policy with Contact, [CONTACT EMAIL], and bottom Close visible"
+        )
+        captureScreenshot("18-privacy-bottom")
+
+        let bottomClose = closeButtons.element(boundBy: closeButtons.count - 1)
+        bottomClose.tap()
+
+        waitUntilNotExists(privacyDialog, message: "Privacy policy dialog should close after tapping bottom Close")
+        waitUntilHittable(openPrivacyButton, message: "Privacy policy row on Me should remain in view after closing")
+        let privacyRowYAfter = openPrivacyButton.frame.minY
+        XCTAssertLessThanOrEqual(
+            abs(privacyRowYAfter - privacyRowYBefore),
+            12.0,
+            "Closing Privacy policy should leave Me in the same position (before y=\(privacyRowYBefore), after y=\(privacyRowYAfter))"
+        )
+        waitUntilExists(app.staticTexts["Backup and export"], message: "Me screen should be reachable again after closing Privacy policy")
+        waitUntilExists(app.buttons["Me"], message: "Bottom tabs should be reachable again after closing Privacy policy")
     }
 }
 
