@@ -1,0 +1,3 @@
+# Its own pnpm root: not part of any outer workspace.
+allowBuilds:
+  esbuild: true
