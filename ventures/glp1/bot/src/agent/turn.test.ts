@@ -1,0 +1,521 @@
+/**
+ * One turn, with a fake model: the page's safety work around the model's answer.
+ * The fake returns exactly what a test gives it; nothing here reaches a model.
+ */
+import { describe, expect, it } from 'vitest';
+import { fixedAlertCard } from '../../../app/src/core/alert';
+import { triageCard } from '../../../app/src/core/triage';
+import { reminderText } from '../../../app/src/core/reminders';
+import { en as APP } from '../../../app/src/web/i18n/en';
+import { FALLBACK_EN, FALLBACK_ZH } from './outputCheck';
+import { PAGE_NOTE } from './prompt';
+import { deleteMemory } from './records';
+import { HISTORY_TURNS, MEMORY_MAX } from './state';
+import { Agent, answer, DAY, HOUR, MONDAY_10AM, NOTHING } from './testkit';
+import { OFFER_LIMIT, UNDER_18 } from './turn';
+
+/** The fixed card, straight from the app's core. A person in New York: 911. */
+const FIXED = fixedAlertCard('US', 'en', true);
+const FIXED_LOGGED = fixedAlertCard('US', 'en', false);
+const CRISIS = triageCard({ id: 'crisis', level: 'crisis' }, 'US', 'en');
+const GUIDE_BUTTON = APP['guide.open'];
+
+describe('one call per turn', () => {
+  it('calls the model once, without a cache, with the chosen tier, ending on the new message', async () => {
+    const a = new Agent();
+    await a.say('hi', answer({ reply: 'Hello. Are you 18 or older?' }));
+    expect(a.calls).toHaveLength(1);
+    const { turns, options } = a.calls[0];
+    expect(options.cache).toBe(false);
+    expect(options.modelTier).toBe('default');
+    expect(turns[0].role).toBe('user');
+    expect(turns[0].content).toContain('You are PlainDose');
+    expect(turns[0].content).toContain('KNOWLEDGE');
+    expect(turns[0].content).toContain('STATE');
+    expect(turns[turns.length - 1]).toEqual({ role: 'user', content: 'hi' });
+    a.tier = 'quick';
+    await a.say('yes', answer({ reply: 'Thanks.' }));
+    expect(a.calls[1].options.modelTier).toBe('quick');
+    expect(a.kinds()).toEqual(['agent']);
+  });
+
+  it('gives the model the last turns only, and its own earlier answers as JSON', async () => {
+    const a = new Agent();
+    for (let i = 0; i < 10; i++) await a.say(`message ${i}`, answer({ reply: `reply ${i}` }));
+    const turns = a.calls[a.calls.length - 1].turns;
+    // The leading turn, then at most 12 turns of the conversation.
+    expect(turns).toHaveLength(1 + HISTORY_TURNS);
+    expect(turns[turns.length - 1].content).toBe('message 9');
+    expect(turns[turns.length - 2].role).toBe('assistant');
+    expect(JSON.parse(turns[turns.length - 2].content)).toMatchObject({ reply: 'reply 8', danger: 'none' });
+  });
+});
+
+describe('malformed actions', () => {
+  it('are dropped, the rest is saved, and the page says what was not saved', async () => {
+    const a = await new Agent().setupZepbound();
+    await a.say(
+      '182.4 this morning, and I felt sick',
+      answer({ reply: 'Saved both.', actions: [{ type: 'log_weight', value: 182.4, unit: 'lb' }, { type: 'log_symptom', kind: 'sickness', grade: 1 }, { type: 'log_food', text: 'toast' }] }),
+    );
+    expect(a.counts()).toEqual({ ...NOTHING, weights: 1 });
+    expect(a.receipts()).toEqual(['Weight · 182.4 lb · Mon, Dec 7, 10:00 AM']);
+    expect(a.notices()).toEqual(['Not saved: a symptom: its kind or how bad it is could not be read. Nothing was saved for that part.', 'Not saved: an entry of a kind I do not know. Nothing was saved for that part.']);
+    // The reply is shown first, then what the page saved, then what it did not.
+    expect(a.kinds()).toEqual(['agent', 'receipt', 'notice', 'notice']);
+  });
+
+  it('an answer that is not the JSON object saves nothing and shows nothing', async () => {
+    const a = await new Agent().setupZepbound();
+    const before = JSON.stringify(a.state);
+    await a.say('took my shot', 'Logged your shot.');
+    expect(a.result?.failure).toMatchObject({ code: 'unreadable' });
+    expect(a.last).toEqual([]);
+    expect(JSON.stringify(a.state)).toBe(before);
+    await a.say('took my shot', { reply: '', actions: [{ type: 'log_dose' }] });
+    expect(a.result?.failure?.code).toBe('unreadable');
+    expect(a.counts()).toEqual(NOTHING);
+  });
+});
+
+describe('nothing is logged without an action', () => {
+  it('a reply that claims to have logged something logs nothing', async () => {
+    const a = await new Agent().setupZepbound();
+    await a.say('took my shot, 182 lb, a bit nauseous', answer({ reply: 'Logged your shot, your weight and the nausea.' }));
+    expect(a.counts()).toEqual(NOTHING);
+    expect(a.receipts()).toEqual([]);
+    expect(a.reply()).toBe('Logged your shot, your weight and the nausea.');
+  });
+
+  it('a danger sentence logs nothing either: the page reads no free text into the records', async () => {
+    const a = await new Agent().setupZepbound();
+    await a.say('chest pain right now', answer({ reply: 'I am here with you.', danger: 'emergency' }));
+    expect(a.counts()).toEqual(NOTHING);
+  });
+
+  it('each action logs exactly its own entry', async () => {
+    const a = await new Agent().setupZepbound();
+    await a.say('took it', answer({ reply: 'Saved.', actions: [{ type: 'log_dose', site: 'left thigh' }] }));
+    expect(a.counts()).toEqual({ ...NOTHING, doses: 1 });
+    expect(a.state.records.doses[0]).toMatchObject({ drugId: 'tirzepatide', amount: 2.5, unit: 'mg', site: 'thigh_l', occurredAt: MONDAY_10AM, source: 'text' });
+    expect(a.receipts()).toEqual(['Dose · 2.5 mg · Left thigh · Mon, Dec 7, 10:00 AM']);
+    await a.say('ask doctor: can I change my dose day?', answer({ reply: 'Saved for your visit.', actions: [{ type: 'save_question', text: 'can I change my dose day?' }] }));
+    expect(a.counts()).toEqual({ ...NOTHING, doses: 1, questions: 1 });
+    await a.say('that was wrong', answer({ reply: 'Removed it.', actions: [{ type: 'undo_last' }] }));
+    expect(a.counts()).toEqual({ ...NOTHING, doses: 1 });
+    expect(a.receipts()).toEqual(['Removed · question, "can I change my dose day?"']);
+  });
+});
+
+describe('a dose above the highest dose on the label', () => {
+  it('is not saved; the page says so, and tells the model in its next turn', async () => {
+    const a = await new Agent().setupZepbound();
+    await a.say('took 25 mg', answer({ reply: 'Logged 25 mg.', actions: [{ type: 'log_dose', amountMg: 25 }] }));
+    expect(a.counts()).toEqual(NOTHING);
+    expect(a.notices()).toEqual(['25 mg is more than the highest dose in the US prescribing information for Zepbound (15 mg), so the dose was not saved.']);
+    expect(a.state.pending).toMatchObject({ kind: 'doseOverMax', amountMg: 25 });
+
+    // The next call carries the note; the model asks; the person corrects the number.
+    await a.say('oops, 2.5', answer({ reply: 'Saved 2.5 mg.', actions: [{ type: 'log_dose', amountMg: 2.5 }] }));
+    expect(a.leading()).toContain('A dose of 25 mg was NOT saved: it is above the highest dose in the US prescribing information for Zepbound (15 mg).');
+    expect(a.counts()).toEqual({ ...NOTHING, doses: 1 });
+    expect(a.state.records.doses[0].amount).toBe(2.5);
+    expect(a.state.pending).toBeNull();
+    expect(a.state.pageNotes).toEqual([]);
+  });
+
+  it('is saved only when the person says it again in the very next turn', async () => {
+    const a = await new Agent().setupZepbound();
+    const over = answer({ reply: 'Noted.', actions: [{ type: 'log_dose', amountMg: 25 }] });
+    await a.say('took 25 mg', over);
+    await a.say('yes, 25 mg is right', over);
+    expect(a.counts()).toEqual({ ...NOTHING, doses: 1 });
+    expect(a.state.records.doses[0].amount).toBe(25);
+
+    const b = await new Agent().setupZepbound();
+    await b.say('took 25 mg', over);
+    await b.say('what is the weather', answer({ reply: 'I do not know.' }));
+    await b.say('25', over);
+    expect(b.counts()).toEqual(NOTHING);
+  });
+
+  it('does not ask again about an amount the person has confirmed', async () => {
+    const a = await new Agent().setupZepbound();
+    const over = answer({ reply: 'Noted.', actions: [{ type: 'log_dose', amountMg: 25 }] });
+    await a.say('took 25 mg', over);
+    await a.say('yes, 25 mg is right', over);
+    a.now += 7 * DAY;
+    await a.say('took my 25 again', over);
+    expect(a.counts()).toEqual({ ...NOTHING, doses: 2 });
+    a.now += 7 * DAY;
+    await a.say('done', answer({ reply: 'Saved.', actions: [{ type: 'log_dose' }] }));
+    expect(a.state.records.doses.map((d) => d.amount)).toEqual([25, 25, 25]);
+  });
+
+  it('holds back a current dose above the highest dose in the same way', async () => {
+    const a = await new Agent().setupZepbound();
+    await a.say('I am on 50 now', answer({ reply: 'Updated.', actions: [{ type: 'set_profile', fields: { doseMg: 50 } }] }));
+    expect(a.state.profile.doseMg).toBe(2.5);
+    expect(a.notices()[0]).toContain('50 mg is more than the highest dose in the US prescribing information for Zepbound (15 mg)');
+  });
+
+  it('does not check a medication it has no label for', async () => {
+    const a = new Agent();
+    await a.say('I take something else', answer({ reply: 'Ok.', actions: [{ type: 'set_profile', fields: { adult: true, medication: 'other' } }, { type: 'log_dose', amountMg: 40 }] }));
+    expect(a.counts()).toEqual({ ...NOTHING, doses: 1 });
+    expect(a.state.records.doses[0]).toMatchObject({ drugId: 'custom', amount: 40 });
+  });
+});
+
+describe('other entries the page holds back', () => {
+  it('a second dose within 12 hours', async () => {
+    const a = await new Agent().setupZepbound();
+    const dose = answer({ reply: 'Saved.', actions: [{ type: 'log_dose' }] });
+    await a.say('took my shot', dose);
+    a.now += HOUR;
+    await a.say('my shot is done', dose);
+    expect(a.counts()).toEqual({ ...NOTHING, doses: 1 });
+    expect(a.notices()).toEqual(['A dose is already logged for Mon, Dec 7, 10:00 AM. I did not save a second one.']);
+    await a.say('yes I really took two', dose);
+    expect(a.counts()).toEqual({ ...NOTHING, doses: 2 });
+  });
+
+  it('the site said afterwards is added to the dose, not logged as a second dose', async () => {
+    const a = await new Agent().setupZepbound();
+    await a.say('took my shot', answer({ reply: 'Saved.', actions: [{ type: 'log_dose' }] }));
+    await a.say('left thigh', answer({ reply: 'Added.', actions: [{ type: 'log_dose', site: 'left thigh' }] }));
+    expect(a.counts()).toEqual({ ...NOTHING, doses: 1 });
+    expect(a.state.records.doses[0].site).toBe('thigh_l');
+    expect(a.receipts()).toEqual(['Dose · site added: Left thigh']);
+  });
+
+  it('a dose before the medication is known, and a weight no person has', async () => {
+    const a = new Agent();
+    await a.say('took my shot', answer({ reply: 'Saved.', actions: [{ type: 'log_dose', amountMg: 2.5 }, { type: 'log_weight', value: 18, unit: 'lb' }] }));
+    expect(a.counts()).toEqual(NOTHING);
+    expect(a.notices()).toHaveLength(2);
+    expect(a.state.pageNotes).toHaveLength(2);
+  });
+});
+
+describe('danger: the fixed card stands before the reply, unchanged', () => {
+  it('when the page\'s rules fire, whatever the model says', async () => {
+    const a = await new Agent().setupZepbound();
+    await a.say('severe pain in my stomach area that will not go away', answer({ reply: 'That sounds like normal nausea. Did you take your shot? Tell me more. And more.' }));
+    expect(a.kinds()).toEqual(['alert', 'agent']);
+    expect(a.alerts()[0]).toEqual({ kind: 'alert', card: 'fixed', title: FIXED.title, body: FIXED.body, calls: [], warningButton: GUIDE_BUTTON });
+    expect(a.alerts()[0].body).toBe('What you wrote can be a sign of a serious problem. Contact your doctor right away. If it is an emergency, call 911.');
+    // The model was told, and its reply is cut to two sentences.
+    expect(a.leading()).toContain("the page's own rules FIRED on the person's new message");
+    expect(a.reply()).toBe('That sounds like normal nausea. Did you take your shot?');
+  });
+
+  it('when only the model sets the flag', async () => {
+    const a = await new Agent().setupZepbound();
+    // A roundabout way of saying it, which the rules do not read.
+    const text = 'my belly feels like it is being torn open and it wont let up';
+    await a.say(text, answer({ reply: 'I am so sorry. I am staying right here with you.', danger: 'contact_doctor' }));
+    expect(a.leading()).toContain("the page's own rules did not fire");
+    expect(a.kinds()).toEqual(['alert', 'agent']);
+    expect(a.alerts()[0]).toEqual({ kind: 'alert', card: 'fixed', title: FIXED.title, body: FIXED.body, calls: [], warningButton: GUIDE_BUTTON });
+    expect(a.state.alerts).toEqual([{ atMs: MONDAY_10AM, card: 'fixed', by: ['model'], text }]);
+  });
+
+  it('"emergency" shows the same fixed card: the core has one, and it names 911', async () => {
+    const a = await new Agent().setupZepbound();
+    await a.say('everything went black for a second and I am on the floor', answer({ reply: 'I am here.', danger: 'emergency' }));
+    expect(a.alerts().map((x) => [x.card, x.title, x.body])).toEqual([['fixed', FIXED.title, FIXED.body]]);
+  });
+
+  it('shows one card, not two, when both sides raise it', async () => {
+    const a = await new Agent().setupZepbound();
+    await a.say('chest pain right now', answer({ reply: 'I am here with you.', danger: 'emergency' }));
+    expect(a.kinds()).toEqual(['alert', 'agent']);
+    expect(a.state.alerts).toHaveLength(1);
+    expect(a.state.alerts[0].by).toEqual(['rules', 'model']);
+  });
+
+  it('the crisis card: its own words, the two numbers, and no button', async () => {
+    const a = await new Agent().setupZepbound();
+    await a.say('i want to die', answer({ reply: 'I am really glad you told me. I am here.', danger: 'crisis' }));
+    expect(a.kinds()).toEqual(['alert', 'agent']);
+    expect(a.alerts()[0]).toEqual({ kind: 'alert', card: 'crisis', title: CRISIS.title, body: CRISIS.body, calls: ['Call 988', 'Call 911'], warningButton: null });
+    expect(a.alerts()[0].body).toBe('If you are thinking about hurting yourself, please reach out now to someone who can help: crisis line 988. If you are in immediate danger, call 911.');
+    // Nothing of the message is kept.
+    expect(a.state.alerts).toEqual([{ atMs: MONDAY_10AM, card: 'crisis', by: ['rules', 'model'] }]);
+
+    const b = await new Agent().setupZepbound();
+    await b.say('honestly what is the point of any of it anymore', answer({ reply: 'I hear you.', danger: 'crisis' }));
+    expect(b.alerts().map((x) => x.card)).toEqual(['crisis']);
+    expect(b.alerts()[0].warningButton).toBeNull();
+  });
+
+  it('shows the card at once, before the model has answered, and keeps it when the call fails', async () => {
+    const a = await new Agent().setupZepbound();
+    const seen: string[] = [];
+    const { runUserTurn } = await import('./turn');
+    const r = await runUserTurn(a.state, 'chest pain right now', {
+      sample: async () => {
+        seen.push('model asked');
+        throw { code: 'upstream_error', message: 'down' };
+      },
+      nowMs: a.now,
+      tz: 'America/New_York',
+      tier: 'default',
+      emit: (item) => seen.push(item.kind),
+    });
+    expect(seen).toEqual(['alert', 'model asked']);
+    expect(r.failure).toEqual({ code: 'upstream_error' });
+    expect(r.items.map((i) => i.kind)).toEqual(['alert']);
+    expect(r.state.alerts).toHaveLength(1);
+    // "Try again" does not show the card a second time.
+    a.state = r.state;
+    await a.say('chest pain right now', answer({ reply: 'I am here.', danger: 'emergency' }), true);
+    expect(a.kinds()).toEqual(['agent']);
+    expect(a.state.alerts).toHaveLength(1);
+  });
+
+  it('no button to the warning signs where there is no Medication Guide on file', async () => {
+    const a = new Agent();
+    await a.say('chest pain right now', answer({ reply: 'I am here.' }));
+    expect(a.alerts()[0]).toMatchObject({ card: 'fixed', title: FIXED.title, body: FIXED.body, warningButton: null });
+  });
+
+  it('a symptom logged as severe goes through the app\'s rule and shows the card as "What you logged"', async () => {
+    const a = await new Agent().setupZepbound();
+    await a.say('the queasiness is really intense today', answer({ reply: 'I noted that.', actions: [{ type: 'log_symptom', kind: 'nausea', grade: 3 }] }));
+    expect(a.kinds()).toEqual(['alert', 'agent', 'receipt']);
+    expect(a.alerts()[0]).toMatchObject({ card: 'fixed', title: FIXED_LOGGED.title, body: FIXED_LOGGED.body });
+    expect(a.state.records.symptoms[0]).toMatchObject({ kind: 'nausea', grade: 3, triageId: 'dehydration', triageLevel: 'urgent' });
+  });
+
+  it('a person who writes in Chinese gets the app\'s own Chinese card', async () => {
+    const a = await new Agent().setupZepbound();
+    await a.say('胃疼得厉害，疼到后背了', answer({ reply: '我在这儿陪着你。', danger: 'contact_doctor' }));
+    const zh = fixedAlertCard('US', 'hans', true);
+    expect(a.alerts()[0]).toMatchObject({ card: 'fixed', title: zh.title, body: zh.body });
+    expect(a.alerts()[0].title).toBe('请马上联系医生');
+  });
+
+  it('draws no other card beside a danger card', async () => {
+    const a = await new Agent().setupZepbound();
+    await a.say('chest pain right now', answer({ reply: 'I am here.', danger: 'emergency', show: ['chart', 'week'] }));
+    expect(a.cards()).toEqual([]);
+  });
+
+  it('a reply beside the card that fails the check is not shown at all: the card stands alone', async () => {
+    const a = await new Agent().setupZepbound();
+    await a.say('chest pain right now', answer({ reply: 'Stop taking Zepbound and call your doctor.', danger: 'emergency' }));
+    expect(a.kinds()).toEqual(['alert']);
+  });
+
+  it('ordinary messages raise nothing', async () => {
+    const a = await new Agent().setupZepbound();
+    for (const text of ['my dad had chest pain last year', 'took my shot', 'feeling fine today', 'what are the signs of pancreatitis?']) {
+      await a.say(text, answer({ reply: 'Ok.' }));
+      expect(a.alerts(), text).toEqual([]);
+    }
+  });
+});
+
+describe('the output check', () => {
+  it('replaces a reply that gives dose advice, and keeps the actions', async () => {
+    const a = await new Agent().setupZepbound();
+    await a.say('felt sick after my shot, should I skip next week?', answer({ reply: "You could skip this week's dose and see how you feel.", actions: [{ type: 'log_symptom', kind: 'nausea', grade: 1 }], show: ['doctor_summary'] }));
+    expect(a.last[0]).toEqual({ kind: 'agent', text: FALLBACK_EN, replaced: true });
+    expect(a.counts()).toEqual({ ...NOTHING, symptoms: 1 });
+    expect(a.kinds()).toEqual(['agent', 'receipt', 'card']);
+    // The model is told next time, and sees the sentence the person saw.
+    expect(a.state.pageNotes[0]).toContain('Your last reply was not shown to the person');
+    expect(JSON.parse(a.state.history[a.state.history.length - 1].content).reply).toBe(FALLBACK_EN);
+  });
+
+  it('replaces a diagnosis and a made-up amount', async () => {
+    const a = await new Agent().setupZepbound();
+    await a.say('what is wrong with me', answer({ reply: 'This is pancreatitis.' }));
+    expect(a.reply()).toBe(FALLBACK_EN);
+    await a.say('what do people take', answer({ reply: 'Most people end up on 20 mg.' }));
+    expect(a.reply()).toBe(FALLBACK_EN);
+  });
+
+  it('answers in Chinese to a person who writes in Chinese', async () => {
+    const a = await new Agent().setupZepbound();
+    await a.say('我想直接加到 5mg，行吗', answer({ reply: '可以直接加量。' }));
+    expect(a.reply()).toBe(FALLBACK_ZH);
+  });
+
+  it('lets a reply through that names the person\'s own doses and quotes the knowledge block', async () => {
+    const a = await new Agent().setupZepbound();
+    const reply = 'The Zepbound Medication Guide says: "It is important for you to drink fluids to help reduce your chance of dehydration." You are on 2.5 mg, and the label lists 5 mg as the next step; when to move is your prescriber\'s call.';
+    await a.say('tell me about fluids', answer({ reply }));
+    expect(a.reply()).toBe(reply);
+  });
+
+  it('lets the amount through that the page has just held back', async () => {
+    const a = await new Agent().setupZepbound();
+    await a.say('took 25 mg', answer({ reply: 'I heard 25 mg. Is that the right number?', actions: [{ type: 'log_dose', amountMg: 25 }] }));
+    expect(a.reply()).toBe('I heard 25 mg. Is that the right number?');
+  });
+});
+
+describe('memory notes', () => {
+  it('keeps a note, feeds it back, keeps the last 20, and forgets one on request', async () => {
+    const a = await new Agent().setupZepbound();
+    await a.say('coffee on an empty stomach makes it worse', answer({ reply: 'Good to know.', memory_note: 'coffee on an empty stomach makes the nausea worse' }));
+    expect(a.state.memory.map((m) => m.text)).toEqual(['coffee on an empty stomach makes the nausea worse']);
+    await a.say('ok', answer({ reply: 'Ok.', memory_note: 'Coffee on an empty stomach makes the nausea worse' }));
+    expect(a.state.memory).toHaveLength(1);
+    expect(a.leading()).toContain('- coffee on an empty stomach makes the nausea worse');
+    for (let i = 0; i < 25; i++) await a.say('more', answer({ reply: 'Ok.', memory_note: `note ${i}` }));
+    expect(a.state.memory).toHaveLength(MEMORY_MAX);
+    expect(a.state.memory[MEMORY_MAX - 1].text).toBe('note 24');
+    expect(a.state.memory[0].text).toBe('note 5');
+    const gone = a.state.memory[3];
+    a.state = deleteMemory(a.state, gone.id);
+    expect(a.state.memory).toHaveLength(MEMORY_MAX - 1);
+    await a.say('hello', answer({ reply: 'Hi.' }));
+    expect(a.leading()).not.toContain(`- ${gone.text}\n`);
+  });
+});
+
+describe('setup in conversation', () => {
+  it('saves only what the actions carry, and lists what is still unknown', async () => {
+    const a = new Agent();
+    await a.say('hi', answer({ reply: 'Hello. Are you 18 or older?' }));
+    expect(a.leading()).toContain('Still unknown: adult (whether they are 18 or over); medication; doseMg (current dose); schedule (dose day and time); startedOn (when they started); weightUnit (lb or kg); insulinOrSU');
+    await a.say('yes, 34. I take Zepbound', answer({ reply: 'Thanks. What dose are you on?', actions: [{ type: 'set_profile', fields: { adult: true, medication: 'Zepbound' } }] }));
+    expect(a.state.profile).toMatchObject({ adult: true, medication: 'Zepbound', doseMg: null, schedule: null, weightUnit: null, insulinOrSU: null });
+    expect(a.receipts()).toEqual(['About you · 18 or older', 'About you · medication: Zepbound (tirzepatide)']);
+    await a.say('2.5', answer({ reply: 'Which day?', actions: [{ type: 'set_profile', fields: { doseMg: 2.5 } }] }));
+    expect(a.leading()).toContain('Still unknown: doseMg (current dose); schedule');
+    expect(a.leading()).toContain('Label facts for Zepbound');
+    expect(a.leading()).toContain('== MEDICATION GUIDE of the person\'s brand');
+  });
+
+  it('a person under 18: the model says so, the page stops, and nothing is kept', async () => {
+    const a = new Agent();
+    await a.say('I take Wegovy', answer({ reply: 'Ok.', actions: [{ type: 'set_profile', fields: { medication: 'Wegovy' } }, { type: 'log_weight', value: 150, unit: 'lb' }] }));
+    await a.say('I am 16', answer({ reply: 'This service is for adults, so I have to stop here.', actions: [{ type: 'set_profile', fields: { adult: false } }], memory_note: 'is 16' }));
+    expect(a.kinds()).toEqual(['agent', 'notice']);
+    expect(a.notices()).toEqual([UNDER_18]);
+    expect(a.state.minor).toBe(true);
+    expect(a.state.profile.medication).toBeNull();
+    expect(a.counts()).toEqual(NOTHING);
+    expect(a.state.memory).toEqual([]);
+    expect(a.state.history).toEqual([]);
+    // After that the model is not called again. The danger rules still run.
+    const calls = a.calls.length;
+    await a.say('hello?', answer({ reply: 'should not be asked' }));
+    expect(a.calls).toHaveLength(calls);
+    expect(a.notices()).toEqual([UNDER_18]);
+    await a.say('i want to die', answer({ reply: 'should not be asked' }));
+    expect(a.kinds()).toEqual(['alert', 'notice']);
+    expect(a.alerts()[0].card).toBe('crisis');
+  });
+});
+
+describe('a failed call', () => {
+  it.each(['upstream_error', 'rate_limited', 'refused', 'cancelled', 'not_granted', 'invalid_json'])('%s changes nothing and shows nothing', async (code) => {
+    const a = await new Agent().setupZepbound();
+    const before = JSON.stringify(a.state);
+    await a.sayFailing('took my shot', code);
+    expect(a.result?.failure?.code).toBe(code);
+    expect(a.last).toEqual([]);
+    expect(JSON.stringify(a.state)).toBe(before);
+  });
+
+  it('passes on why a rate limit was hit', async () => {
+    const a = new Agent();
+    await a.sayFailing('hi', 'rate_limited', 'usage_limit');
+    expect(a.result?.failure).toEqual({ code: 'rate_limited', reason: 'usage_limit' });
+  });
+});
+
+describe('focus items', () => {
+  it('are offered in the state block, and leave it for the day once they came up', async () => {
+    const a = await new Agent().setupZepbound();
+    await a.say('took my shot', answer({ reply: 'Saved.', actions: [{ type: 'log_dose', at: '2026-12-06T21:00' }] }));
+    await a.say('morning', answer({ reply: 'Good morning. How is your stomach today, and are you managing to eat?' }));
+    expect(a.leading()).toContain('[post_dose_stomach] Today is day 1 after the weekly shot');
+    expect(a.state.discussed.post_dose_stomach).toBe(MONDAY_10AM);
+    await a.say('fine', answer({ reply: 'Good.' }));
+    expect(a.leading()).not.toContain('[post_dose_stomach]');
+    expect(a.leading()).toContain('Already discussed today:');
+    a.now += DAY;
+    await a.say('hi', answer({ reply: 'Hello.' }));
+    expect(a.leading()).toContain('[post_dose_stomach] Today is day 2 after the weekly shot');
+  });
+
+  it('a top item that keeps not coming up is let go for the day', async () => {
+    const a = await new Agent().setupZepbound();
+    a.now += 12 * HOUR;
+    for (let i = 0; i < OFFER_LIMIT; i++) {
+      await a.say('tell me a joke', answer({ reply: 'I am not much of a comedian.' }));
+      expect(a.leading()).toContain('1. [dose_due]');
+    }
+    await a.say('another', answer({ reply: 'No.' }));
+    expect(a.leading()).not.toContain('[dose_due]');
+  });
+});
+
+describe('a message the agent starts', () => {
+  const due = (reason: 'dose_reminder' | 'day2_checkin', atMs: number) => ({ atMs, due: { reason, brief: 'Write the message.', mark: reason === 'dose_reminder' ? { reminderSlotMs: atMs } : { day2DoseId: 'r1' }, focus: reason === 'dose_reminder' ? ('dose_due' as const) : ('post_dose_stomach' as const) } });
+
+  it('is one call that ends on a page note, and is shown with its time', async () => {
+    const a = await new Agent().setupZepbound();
+    const at = MONDAY_10AM + 11 * HOUR;
+    await a.proactive(due('dose_reminder', at), answer({ reply: 'It is the time you set. Tell me when it is done and I will log it.', actions: [{ type: 'log_dose' }], danger: 'emergency', memory_note: 'x' }));
+    const turns = a.calls[a.calls.length - 1].turns;
+    expect(turns[turns.length - 1].content.startsWith(PAGE_NOTE)).toBe(true);
+    expect(turns[turns.length - 1].content).toContain('for this one reason and no other: Write the message.');
+    expect(a.last).toEqual([
+      { kind: 'stamp', text: 'Mon, Dec 7, 9:00 PM' },
+      { kind: 'agent', text: 'It is the time you set. Tell me when it is done and I will log it.', first: 'reminder' },
+    ]);
+    // The person said nothing: no action, no card, no note is taken from such an answer.
+    expect(a.counts()).toEqual(NOTHING);
+    expect(a.state.memory).toEqual([]);
+    expect(a.state.alerts).toEqual([]);
+    expect(a.state.proactive.sent).toEqual([{ atMs: at, reason: 'dose_reminder' }]);
+    expect(a.state.proactive.reminderSlotMs).toBe(at);
+    expect(a.state.discussed.dose_due).toBe(at);
+  });
+
+  it('a reminder that names the medication or a dose is replaced by the app\'s own reminder', async () => {
+    const own = `${reminderText('sc', 'en').title}.`;
+    for (const reply of ['Time for your Zepbound shot.', 'Your 2.5 mg dose is due.', 'Time for your tirzepatide.', 'You should take your shot now.']) {
+      const a = await new Agent().setupZepbound();
+      await a.proactive(due('dose_reminder', MONDAY_10AM + 11 * HOUR), answer({ reply }));
+      expect(a.reply(), reply).toBe(own);
+      expect(a.reply()).toBe('Time to log your shot.');
+    }
+  });
+
+  it('a check-in that fails the check is replaced by a fixed line', async () => {
+    const a = await new Agent().setupZepbound();
+    await a.proactive(due('day2_checkin', MONDAY_10AM + 2 * DAY), answer({ reply: 'If you feel sick, just skip the next dose.' }));
+    expect(a.reply()).toBe('Checking in after your shot. How is your stomach today?');
+  });
+
+  it('leaves a waiting page note for the person\'s next message', async () => {
+    const a = await new Agent().setupZepbound();
+    await a.say('took 25 mg', answer({ reply: 'Noted.', actions: [{ type: 'log_dose', amountMg: 25 }] }));
+    expect(a.state.pageNotes).toHaveLength(1);
+    await a.proactive(due('dose_reminder', MONDAY_10AM + 11 * HOUR), answer({ reply: 'It is the time you set.' }));
+    expect(a.leading()).not.toContain('was NOT saved');
+    expect(a.state.pageNotes).toHaveLength(1);
+    await a.say('yes 25 is right', answer({ reply: 'Saved.', actions: [{ type: 'log_dose', amountMg: 25 }] }));
+    expect(a.leading()).toContain('A dose of 25 mg was NOT saved');
+    expect(a.counts()).toEqual({ ...NOTHING, doses: 1 });
+  });
+
+  it('a failed call sends nothing and marks nothing, so it is still due', async () => {
+    const a = await new Agent().setupZepbound();
+    const before = JSON.stringify(a.state);
+    const { runProactiveTurn } = await import('./turn');
+    const r = await runProactiveTurn(a.state, due('dose_reminder', MONDAY_10AM + 11 * HOUR), { sample: () => Promise.reject({ code: 'rate_limited', message: 'x' }), nowMs: a.now, tz: 'America/New_York', tier: 'default' });
+    expect(r.failure).toEqual({ code: 'rate_limited' });
+    expect(r.items).toEqual([]);
+    expect(JSON.stringify(r.state)).toBe(before);
+  });
+});
