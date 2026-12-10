@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
+    <title>PlainDose chat test</title>
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <div class="phone">
+      <header>
+        <div class="top">
+          <h1>PlainDose chat test</h1>
+          <button type="button" id="reset" class="ctl">Reset</button>
+        </div>
+        <p class="note">Simulator. Everything stays in this page; nothing is sent anywhere. Reply texts are drafts.</p>
+        <div class="clock">
+          <span id="clock" aria-live="polite"></span>
+          <span class="jumps">
+            <button type="button" id="plus-hour" class="ctl">+1 hour</button>
+            <button type="button" id="next-reminder" class="ctl">Next reminder</button>
+            <button type="button" id="plus-day" class="ctl">+1 day</button>
+          </span>
+        </div>
+      </header>
+      <main id="chat" aria-live="polite"></main>
+      <form id="composer" autocomplete="off">
+        <input id="input" type="text" inputmode="text" enterkeyhint="send" placeholder="Message" aria-label="Message" />
+        <button type="submit" class="send">Send</button>
+      </form>
+    </div>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

@@ -151,6 +151,8 @@ export const NEW = {
   numberIsDose: (amount: number, unit: string) => `Dose: ${amount} ${unit}`,
   numberIsWeight: (weight: string) => `Weight: ${weight}`,
   neither: 'Neither',
+  justNow: 'just now',
+  buttonExpired: 'That button is no longer active.',
   doseRepeat: (ago: string) => `You logged a dose ${ago}. Log another one?`,
   undoneWhat: (what: string) => `Removed: ${what}.`,
   nothingToUndo: 'There is nothing to undo.',
