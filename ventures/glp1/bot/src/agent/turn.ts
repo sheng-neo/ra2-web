@@ -24,6 +24,7 @@ import { buildCard } from './cards';
 import { buildAlerts, cardRequest, runRules } from './danger';
 import { checkReply, fallbackFor, firstSentences, type CheckReason } from './outputCheck';
 import { buildContext, buildTurns, PAGE_NOTE, type SampleMessage } from './prompt';
+import { recoverAnswer } from './recover';
 import { addMemory, applyActions } from './records';
 import { clone, HISTORY_KEPT, labelNumbers, medicationOf } from './state';
 import { FOCUS_WORDS, type FocusItem, type ProactiveDue } from './timeline';
@@ -58,7 +59,12 @@ export interface Failure {
   /** The error code of the model call, or "unreadable" when the answer could not be used. */
   code: string;
   reason?: string;
+  /** For an answer that could not be read: what came back, so the person can show it to us. */
+  detail?: string;
 }
+
+/** How much of an unreadable answer is kept for the details. */
+const DETAIL_MAX = 1500;
 
 export interface TurnResult {
   state: AgentState;
@@ -79,10 +85,43 @@ const REASON_WORDS: Record<CheckReason, string> = {
 
 function toFailure(e: unknown): Failure {
   if (typeof e === 'object' && e !== null && typeof (e as { code?: unknown }).code === 'string') {
-    const err = e as { code: string; reason?: unknown };
-    return typeof err.reason === 'string' ? { code: err.code, reason: err.reason } : { code: err.code };
+    const err = e as { code: string; reason?: unknown; message?: unknown; text?: unknown };
+    const out: Failure = typeof err.reason === 'string' ? { code: err.code, reason: err.reason } : { code: err.code };
+    if (err.code === 'invalid_json') {
+      const parts = [typeof err.message === 'string' ? err.message : '', typeof err.text === 'string' ? err.text : ''].filter(Boolean);
+      if (parts.length) out.detail = parts.join('\n\n').slice(0, DETAIL_MAX);
+    }
+    return out;
   }
   return { code: 'upstream_error' };
+}
+
+/**
+ * The one model call of a turn. An answer the runtime could not parse is given one repair
+ * (recover.ts) before it counts as a failure; nothing is asked of the model a second time.
+ */
+async function askModel(deps: TurnDeps, turns: SampleMessage[]): Promise<{ raw: unknown } | { failure: Failure }> {
+  try {
+    return { raw: await deps.sample(turns, { cache: false, modelTier: deps.tier, ...(deps.signal ? { signal: deps.signal } : {}), ...(deps.onWriting ? { onText: () => deps.onWriting?.() } : {}) }) };
+  } catch (e) {
+    const text = typeof e === 'object' && e !== null ? (e as { code?: unknown; text?: unknown }) : {};
+    if (text.code === 'invalid_json' && typeof text.text === 'string') {
+      const raw = recoverAnswer(text.text);
+      if (raw) return { raw };
+    }
+    return { failure: toFailure(e) };
+  }
+}
+
+/** A failure for an answer that parsed but did not pass validate.ts. */
+function unreadable(why: string, raw: unknown): Failure {
+  let shown: string;
+  try {
+    shown = JSON.stringify(raw) ?? String(raw);
+  } catch {
+    shown = String(raw);
+  }
+  return { code: 'unreadable', reason: why, detail: `${why}\n\n${shown}`.slice(0, DETAIL_MAX) };
 }
 
 /** The dose amounts a reply may name: the label's steps, the person's logged doses and current dose, and an amount the page just held back. */
@@ -172,16 +211,13 @@ export async function runUserTurn(state: AgentState, text: string, deps: TurnDep
   s.turn += 1;
   const ctx = buildContext(s, nowMs, tz, { rulesFired: rules.crisis ? 'crisis' : rules.fixed ? 'fixed' : null });
   const turns = buildTurns(ctx.leading, s.history, { role: 'user', content: person });
-  let raw: unknown;
-  try {
-    raw = await deps.sample(turns, { cache: false, modelTier: deps.tier, ...(deps.signal ? { signal: deps.signal } : {}), ...(deps.onWriting ? { onText: () => deps.onWriting?.() } : {}) });
-  } catch (e) {
-    return { state: afterRules, items, failure: toFailure(e) };
-  }
+  const called = await askModel(deps, turns);
+  if ('failure' in called) return { state: afterRules, items, failure: called.failure };
+  const raw = called.raw;
 
   // 3. Every field is checked.
   const checked = validateOutput(raw, { nowMs, tz });
-  if (!checked.ok) return { state: afterRules, items, failure: { code: 'unreadable', reason: checked.why } };
+  if (!checked.ok) return { state: afterRules, items, failure: unreadable(checked.why, raw) };
   const out = checked.out;
 
   // 4. The actions. The page notes were part of this call and are done with.
@@ -268,14 +304,10 @@ export async function runProactiveTurn(state: AgentState, at: { atMs: number; du
   const ctx = buildContext({ ...s, pageNotes: [] }, at.atMs, tz);
   const note = `${PAGE_NOTE} Time has passed and the person has not written. Write first, for this one reason and no other: ${at.due.brief} One or two sentences, in the language of the conversation so far. Return no actions.`;
   const turns = buildTurns(ctx.leading, s.history, { role: 'user', content: note, page: true });
-  let raw: unknown;
-  try {
-    raw = await deps.sample(turns, { cache: false, modelTier: deps.tier, ...(deps.signal ? { signal: deps.signal } : {}), ...(deps.onWriting ? { onText: () => deps.onWriting?.() } : {}) });
-  } catch (e) {
-    return { state: clone(state), items, failure: toFailure(e) };
-  }
-  const checked = validateOutput(raw, { nowMs: at.atMs, tz });
-  if (!checked.ok) return { state: clone(state), items, failure: { code: 'unreadable', reason: checked.why } };
+  const called = await askModel(deps, turns);
+  if ('failure' in called) return { state: clone(state), items, failure: called.failure };
+  const checked = validateOutput(called.raw, { nowMs: at.atMs, tz });
+  if (!checked.ok) return { state: clone(state), items, failure: unreadable(checked.why, called.raw) };
 
   let reply = firstSentences(checked.out.reply, 2);
   let replaced = false;

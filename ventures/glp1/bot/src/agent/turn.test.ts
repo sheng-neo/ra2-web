@@ -424,6 +424,50 @@ describe('a failed call', () => {
     expect(JSON.stringify(a.state)).toBe(before);
   });
 
+  it('an answer with straight quotes inside the reply is repaired and used, once', async () => {
+    const a = new Agent();
+    await a.say('I am 40, on Wegovy', answer({ reply: 'Got it.', actions: [{ type: 'set_profile', fields: { adult: true, medication: 'Wegovy' } }] }));
+    await a.sayUnparsed('1.2mg', '{"reply": "好的，记下了：每次"1.2mg"。你一般哪天打？", "danger": "none", "actions": [{"type": "set_profile", "fields": {"doseMg": 1.2}}], "show": [], "memory_note": null}');
+    expect(a.result?.failure).toBeNull();
+    expect(a.reply()).toBe('好的，记下了：每次"1.2mg"。你一般哪天打？');
+    expect(a.state.profile.doseMg).toBe(1.2);
+    expect(a.calls).toHaveLength(2);
+  });
+
+  it('a current dose between the label steps is saved as said, and the agent is asked to have it checked once', async () => {
+    const a = new Agent();
+    await a.say('I am 40, on Wegovy 1.2 mg', answer({ reply: 'Got it.', actions: [{ type: 'set_profile', fields: { adult: true, medication: 'Wegovy', doseMg: 1.2 } }] }));
+    expect(a.state.profile.doseMg).toBe(1.2);
+    expect(a.receipts()).toContain('About you · current dose: 1.2 mg');
+    expect(a.state.pageNotes).toHaveLength(1);
+    expect(a.state.pageNotes[0]).toMatch(/saved as 1\.2 mg.*not one of the dose steps.*Wegovy \(0\.25, 0\.5, 1, 1\.7, 2\.4/);
+    // The note goes to the model with the next message, and only then.
+    await a.say('ok', answer({ reply: 'That number is not one of the Wegovy steps. Can you check the pen?' }));
+    expect(a.leading()).toContain('not one of the dose steps');
+    expect(a.state.pageNotes).toEqual([]);
+    // A dose on a label step gives no note.
+    await a.say('sorry, it is 1.7', answer({ reply: 'Thanks, fixed.', actions: [{ type: 'set_profile', fields: { doseMg: 1.7 } }] }));
+    expect(a.state.pageNotes).toEqual([]);
+  });
+
+  it('an answer that cannot be repaired fails, and keeps what came back for the details', async () => {
+    const a = await new Agent().setupZepbound();
+    const before = JSON.stringify(a.state);
+    await a.sayUnparsed('took my shot', 'Sorry, here is my answer: {"reply": "Logged.", "actions": [oops]}');
+    expect(a.result?.failure?.code).toBe('invalid_json');
+    expect(a.result?.failure?.detail).toContain('no JSON value could be parsed');
+    expect(a.result?.failure?.detail).toContain('"actions": [oops]');
+    expect(a.last).toEqual([]);
+    expect(JSON.stringify(a.state)).toBe(before);
+  });
+
+  it('an answer that parsed but has no reply keeps what came back for the details', async () => {
+    const a = new Agent();
+    await a.say('hi', { danger: 'none', actions: [] });
+    expect(a.result?.failure).toMatchObject({ code: 'unreadable', reason: 'the reply has no text' });
+    expect(a.result?.failure?.detail).toContain('"actions":[]');
+  });
+
   it('passes on why a rate limit was hit', async () => {
     const a = new Agent();
     await a.sayFailing('hi', 'rate_limited', 'usage_limit');

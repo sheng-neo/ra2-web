@@ -93,6 +93,14 @@ function setProfile(s: AgentState, fields: ProfileFields, ctx: ApplyContext, out
       if (p.doseMg !== null) s.doseChanges.push({ atMs: ctx.nowMs, fromMg: p.doseMg, toMg: mg });
       p.doseMg = mg;
       out.saved.push(`About you · current dose: ${fmtMg(mg)} mg`);
+      // A dose between the label's steps is often a number from another medication. It is saved as said; the agent asks once.
+      const steps = med && med.brand !== null ? brandNumbers(med.drug, med.brand).ladderMg : [];
+      if (med && steps.length && !steps.includes(mg)) {
+        const name = maxDoseLabelName(med.drug, 'en', med.brand);
+        s.pageNotes.push(
+          `The current dose was saved as ${fmtMg(mg)} mg, as the person said. It is not one of the dose steps in the US prescribing information for ${name} (${steps.map(fmtMg).join(', ')} mg). In your next reply, mention this once, plainly and without alarm, and ask them to check the number printed on their pen or box. If they confirm it, accept it and do not bring it up again. Do not comment on whether the dose is right for them.`,
+        );
+      }
     }
   }
   if (fields.schedule !== undefined && JSON.stringify(fields.schedule) !== JSON.stringify(p.schedule)) {

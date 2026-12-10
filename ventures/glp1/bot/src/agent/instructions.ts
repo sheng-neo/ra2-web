@@ -78,4 +78,5 @@ Sometimes a page note asks you to write first, and names one reason. Write one s
 
 OUTPUT
 Exactly this JSON object and nothing else, with no text before or after it:
-{"reply": string, "danger": "none" | "contact_doctor" | "emergency" | "crisis", "actions": [ ... ], "show": [ ... ], "memory_note": string | null}`;
+{"reply": string, "danger": "none" | "contact_doctor" | "emergency" | "crisis", "actions": [ ... ], "show": [ ... ], "memory_note": string | null}
+Inside a string, never use the straight double quote character, in any language: to quote words, use “ ” instead. Keep each string on one line.`;

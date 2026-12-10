@@ -184,6 +184,13 @@ function entryNode(item: ChatItem, isLastReceipt: boolean): HTMLElement {
       const box = node('div', 'error');
       box.appendChild(node('span', '', item.text));
       if (item.retry && lastFailed && entries[entries.length - 1] === item) box.appendChild(button('ctl', 'Try again', () => void retry())).dataset.role = 'retry';
+      if (item.detail) {
+        // What came back, as plain text, folded: for the person to copy and send to us.
+        const more = node('details', 'detail');
+        more.appendChild(node('summary', '', 'Details'));
+        more.appendChild(node('pre', '', item.detail));
+        box.appendChild(more);
+      }
       return box;
     }
   }
@@ -322,7 +329,7 @@ function showFailure(f: Failure, canRetry: boolean): void {
     return;
   }
   if (copy.kind === 'stopped') add({ kind: 'notice', text: copy.text });
-  else add({ kind: 'error', text: copy.text, retry: canRetry && copy.kind === 'retry' });
+  else add({ kind: 'error', text: copy.text, retry: canRetry && copy.kind === 'retry', ...(f.detail ? { detail: f.detail } : {}) });
 }
 
 async function finish(run: Promise<TurnResult>, failed: { text: string } | null): Promise<void> {

@@ -348,6 +348,21 @@ main > * {
   color: var(--notice-ink);
   border: 1px solid var(--notice-line);
 }
+.error .detail {
+  align-self: stretch;
+}
+.error .detail summary {
+  cursor: pointer;
+}
+.error .detail pre {
+  margin: 4px 0 0;
+  max-height: 220px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  user-select: text;
+}
 .card {
   align-self: stretch;
   border: 1px solid var(--line);

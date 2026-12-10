@@ -42,11 +42,17 @@ export class Agent {
   }
 
   /** A fake model that gives one answer, or fails with one error. */
-  private fake(reply: unknown, fail?: { code: string; reason?: string }): SampleJson {
+  private fake(reply: unknown, fail?: { code: string; reason?: string; message?: string; text?: string }): SampleJson {
     return (turns, options) => {
       this.calls.push({ turns, options });
-      return fail ? Promise.reject({ ...fail, message: 'fake' }) : Promise.resolve(reply);
+      return fail ? Promise.reject({ message: 'fake', ...fail }) : Promise.resolve(reply);
     };
+  }
+
+  /** The person writes and the runtime could not parse the model's answer: `text` is what the model wrote. */
+  async sayUnparsed(text: string, written: string): Promise<ChatItem[]> {
+    const fail = { code: 'invalid_json', message: 'no JSON value could be parsed from the reply', text: written };
+    return this.take(await runUserTurn(this.state, text, { sample: this.fake(null, fail), nowMs: this.now, tz: TZ, tier: this.tier }));
   }
 
   private take(result: TurnResult): ChatItem[] {

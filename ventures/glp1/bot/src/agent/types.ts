@@ -179,4 +179,5 @@ export type ChatItem =
   /** A line from the page itself: something was not saved, the service stopped, and so on. */
   | { kind: 'notice'; text: string }
   | { kind: 'stamp'; text: string }
-  | { kind: 'error'; text: string; retry: boolean };
+  /** `detail`: what came back when an answer could not be read, shown folded, for the person to pass on to us. */
+  | { kind: 'error'; text: string; retry: boolean; detail?: string };
