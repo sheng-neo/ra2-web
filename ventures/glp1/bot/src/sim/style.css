@@ -105,6 +105,10 @@ main {
   flex-direction: column;
   gap: 6px;
 }
+/* Bubbles keep their height; the list scrolls. */
+main > * {
+  flex-shrink: 0;
+}
 .msg {
   max-width: 86%;
   padding: 8px 11px;
