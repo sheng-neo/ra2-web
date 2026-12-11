@@ -55,6 +55,9 @@ function base(s: AgentState, ctx: ApplyContext, occurredAt: number | undefined):
   return { id: `r${s.seq}`, createdAt: ctx.nowMs, updatedAt: ctx.nowMs, deletedAt: null, occurredAt: occurredAt ?? ctx.nowMs, tz: ctx.tz, source: 'text' };
 }
 
+/** The tables an entry can be removed from by its id. */
+const TABLES: RecordTable[] = ['doses', 'weights', 'symptoms', 'questions'];
+
 function remember(s: AgentState, table: RecordTable, id: string): void {
   s.undo.push({ table, id });
   if (s.undo.length > UNDO_KEPT) s.undo.splice(0, s.undo.length - UNDO_KEPT);
@@ -196,11 +199,11 @@ function describe(s: AgentState, table: RecordTable, id: string, tz: string): st
     }
     case 'weights': {
       const r = s.records.weights.find((x) => x.id === id);
-      return r ? `weight, ${fmtWeight(r.kg, unit, 'en')}` : 'weight';
+      return r ? `weight, ${fmtWeight(r.kg, unit, 'en')}, ${at(r.occurredAt, tz)}` : 'weight';
     }
     case 'symptoms': {
       const r = s.records.symptoms.find((x) => x.id === id);
-      return r ? `symptom, ${symptomLabel(r.kind, 'en').toLowerCase()}` : 'symptom';
+      return r ? `symptom, ${r.kind === 'other' && r.note ? r.note : symptomLabel(r.kind, 'en').toLowerCase()}, ${at(r.occurredAt, tz)}` : 'symptom';
     }
     case 'questions': {
       const r = s.records.questions.find((x) => x.id === id);
@@ -288,6 +291,28 @@ export function applyActions(state: AgentState, actions: Action[], ctx: ApplyCon
         const what = undoLast(s, ctx.tz);
         if (what) out.saved.push(`Removed · ${what}`);
         else out.notSaved.push('There was nothing to undo.');
+        break;
+      }
+      case 'remove_entry': {
+        const table = TABLES.find((t) => (s.records[t] as { id: string }[]).some((r) => r.id === a.id));
+        if (!table) {
+          out.notSaved.push('Nothing was removed: that entry was not found.');
+          break;
+        }
+        const what = describe(s, table, a.id, ctx.tz);
+        (s.records[table] as { id: string }[]).splice((s.records[table] as { id: string }[]).findIndex((r) => r.id === a.id), 1);
+        s.undo = s.undo.filter((u) => u.id !== a.id);
+        out.saved.push(`Removed · ${what}`);
+        break;
+      }
+      case 'question_answered': {
+        const q = s.records.questions.find((x) => x.id === a.id);
+        if (!q) out.notSaved.push('No question was marked as answered: that question was not found.');
+        else if (!q.asked) {
+          q.asked = true;
+          q.updatedAt = ctx.nowMs;
+          out.saved.push(`Question answered · "${q.text}"`);
+        }
         break;
       }
       case 'set_contact':

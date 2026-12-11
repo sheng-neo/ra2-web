@@ -8,7 +8,7 @@ import { triageCard } from '../../../app/src/core/triage';
 import { reminderText } from '../../../app/src/core/reminders';
 import { en as APP } from '../../../app/src/web/i18n/en';
 import { FALLBACK_EN, FALLBACK_NUMBER_EN, FALLBACK_NUMBER_ZH, FALLBACK_ZH } from './outputCheck';
-import { PAGE_NOTE, proactiveInput } from './prompt';
+import { buildContext, PAGE_NOTE, proactiveInput } from './prompt';
 import { doctorSummaryText } from './cards';
 import { deleteMemory } from './records';
 import { HISTORY_TURNS, MEMORY_MAX } from './state';
@@ -107,6 +107,36 @@ describe('nothing is logged without an action', () => {
     await a.say('that was wrong', answer({ reply: 'Removed it.', actions: [{ type: 'undo_last' }] }));
     expect(a.counts()).toEqual({ ...NOTHING, doses: 1 });
     expect(a.receipts()).toEqual(['Removed · question, "can I change my dose day?"']);
+  });
+
+  it('an older entry is removed by its id; a question is marked answered; the summary counts everything since the first entry', async () => {
+    const a = await new Agent(MONDAY_10AM - 40 * DAY).setupZepbound();
+    await a.say('204.8 this morning', answer({ reply: 'Saved.', actions: [{ type: 'log_weight', value: 204.8, unit: 'lb' }] }));
+    const wrong = a.state.records.weights[0].id;
+    await a.say('ask: is the 5 step next?', answer({ reply: 'Saved.', actions: [{ type: 'save_question', text: 'Is the 5 step next?' }] }));
+    const question = a.state.records.questions[0].id;
+    a.now = MONDAY_10AM;
+    await a.say('201', answer({ reply: 'Saved.', actions: [{ type: 'log_weight', value: 201, unit: 'lb' }] }));
+    // The STATE block names every entry by its id, and counts everything since the first one.
+    const block = buildContext(a.state, a.now, TZ).stateBlock;
+    expect(block).toContain(`Everything logged since the first entry: no doses; 2 weigh-ins (the first 204.8 lb on 2026-10-28, the latest 201.0 lb on 2026-12-07)`);
+    expect(block).toContain(`Saved questions for the doctor, not yet answered: [${question}] "Is the 5 step next?"`);
+    await a.say('that first weight was at 8am, not 11. and they answered my question', answer({
+      reply: 'Fixed.',
+      actions: [
+        { type: 'remove_entry', id: wrong },
+        { type: 'log_weight', value: 204.8, unit: 'lb', at: '2026-10-28T08:00' },
+        { type: 'question_answered', id: question },
+        { type: 'remove_entry', id: 'r999' },
+      ],
+    }));
+    expect(a.receipts()).toEqual(['Removed · weight, 204.8 lb, Wed, Oct 28, 11:00 AM', 'Weight · 204.8 lb · Wed, Oct 28, 8:00 AM', 'Question answered · "Is the 5 step next?"']);
+    expect(a.notices()).toEqual(['Nothing was removed: that entry was not found.']);
+    expect(a.state.records.weights.map((w) => w.kg.toFixed(1)).sort()).toEqual(['91.2', '92.9']);
+    expect(buildContext(a.state, a.now, TZ).stateBlock).toContain('Saved questions for the doctor, not yet answered: none');
+    const summary = doctorSummaryText(a.state, a.now, TZ);
+    expect(summary).toContain('- logged in this chat since Wed, Oct 28: 0 doses, 2 weigh-ins, 0 symptoms (the lists below show the last 28 days)');
+    expect(summary).toContain('Questions for the doctor (0)');
   });
 
   it('other medicines and a symptom of no listed kind keep the person\'s words, and reach the summary', async () => {

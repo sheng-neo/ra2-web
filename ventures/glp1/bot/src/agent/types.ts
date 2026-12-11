@@ -54,7 +54,9 @@ export type Action =
   | { type: 'log_symptom'; kind: SymptomKind | 'other'; grade: 1 | 2 | 3; text?: string; atMs?: number }
   | { type: 'save_question'; text: string }
   | { type: 'undo_last' }
-  | { type: 'set_contact'; level: ContactLevel };
+  | { type: 'set_contact'; level: ContactLevel }
+  | { type: 'remove_entry'; id: string }
+  | { type: 'question_answered'; id: string };
 
 /** The model's reply after every field has been checked. */
 export interface ModelOutput {

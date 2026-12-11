@@ -52,7 +52,7 @@ function chartCard(s: AgentState, nowMs: number, tz: string): CardItem {
   const fromMs = short && first !== null ? nowMs - Math.floor((nowMs - (first - DAY)) / CURVE_STEP) * CURVE_STEP : undefined;
   const points = doses.length ? exposureCurve({ doses, params: pk, intervalH: intervalHours(schedule), nowMs, nextDueMs: next, fromMs }) : [];
   if (points.length < 2) return { kind: 'card', card: 'chart', title, text: NEW.chartEmpty };
-  return { kind: 'card', card: 'chart', title, text: `${REUSED.chartNote}\n\n${short ? chartLinesSinceFirst() : REUSED.chartLines}`, svg: chartSvg(points, nowMs, doses.map((d) => d.atMs), tz) };
+  return { kind: 'card', card: 'chart', title, text: `${REUSED.chartNote}\n\n${short ? chartLinesSinceFirst() : REUSED.chartLines}`, svg: chartSvg(points, nowMs, doses, tz) };
 }
 
 /** The app's curve: 14 days back, in steps of 3 hours (core/pk.ts, exposureCurve). */
@@ -132,6 +132,12 @@ export function doctorSummaryText(s: AgentState, nowMs: number, tz: string): str
   if (p.course !== 'active') lines.push(`- ${p.course === 'paused' ? 'paused at the moment' : 'stopped'}`);
   if (p.insulinOrSU !== null) lines.push(`- also takes insulin or a sulfonylurea: ${p.insulinOrSU ? 'yes' : 'no'}`);
   if (p.otherMeds) lines.push(`- other medicines, in the person's words: ${p.otherMeds}`);
+  // When some entries are older than the period, the totals since the first one, so the list is not read as everything.
+  const all = [...s.records.doses, ...s.records.weights, ...s.records.symptoms].map((r) => r.occurredAt);
+  if (all.length && Math.min(...all) < from) {
+    const n = (k: number, w: string): string => `${k} ${w}${k === 1 ? '' : 's'}`;
+    lines.push(`- logged in this chat since ${fmtDay(Math.min(...all), tz, 'en')}: ${n(s.records.doses.length, 'dose')}, ${n(s.records.weights.length, 'weigh-in')}, ${n(s.records.symptoms.length, 'symptom')} (the lists below show the last ${SUMMARY_DAYS} days)`);
+  }
 
   const doses = s.records.doses.filter((d) => d.occurredAt >= from).sort((a, b) => a.occurredAt - b.occurredAt);
   lines.push('', `Doses logged (${doses.length})`);

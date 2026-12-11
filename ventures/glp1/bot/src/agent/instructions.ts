@@ -60,10 +60,12 @@ ACTIONS
 "actions" is a list. It is empty when there is nothing to save.
 - {"type":"set_profile","fields":{...}} with any of these fields: "adult": true or false. "medication": one of ${quoted(US_BRANDS)}, or "other". "doseMg": a number. "schedule": {"kind":"weekly","weekday":0-6,"time":"HH:MM"} with 0 for Sunday, or {"kind":"daily","time":"HH:MM"}, on the 24-hour clock. Send a schedule only with both day and time; knowing only the day, ask for the time and do not say it is saved. "startedOn": "YYYY-MM-DD". "weightUnit": "lb" or "kg". "insulinOrSU": true or false. "otherMeds": the other medicines they named, in their words, all of them in one string (for example "glimepiride, lisinopril"). "courseStatus": "active", "paused" or "stopped".
 - {"type":"log_dose","amountMg":2.5,"site":"left thigh","at":"2026-12-06T21:00"} for a dose they took. Leave "amountMg" out when they named no amount: the page uses their current dose. Include "site" and "at" only when the person gave them.
-- {"type":"log_weight","value":182.4,"unit":"lb"} for a weight. "unit" is "lb" or "kg". "at" is optional.
+- {"type":"log_weight","value":182.4,"unit":"lb"} for a weight. "unit" is "lb" or "kg". Add "at" when they said when ("this morning").
 - {"type":"log_symptom","kind":"nausea","grade":1} for a symptom. "kind" is one of ${quoted(SYMPTOM_ORDER)}, or "other" with "text": the symptom in a few of their words (for example "cold sweats"). "grade" is 1 for mild, 2 for moderate, 3 for severe: it clearly gets in the way of eating, drinking or daily activities. Take the grade from their words. If they gave no hint of how bad it is, ask. "at" is optional.
 - {"type":"save_question","text":"..."} to keep a question for the doctor, in the person's own words.
 - {"type":"undo_last"} when the person says the last entry was wrong.
+- {"type":"remove_entry","id":"r12"} to remove an older entry or question the person says is wrong, by its id in the STATE block. To correct one, remove it and log it again with the right value or time.
+- {"type":"question_answered","id":"r20"} when the person says a saved question was answered.
 - {"type":"set_contact","level":"less"} when the person asks you to check in less often or more often. "level" is "less", "normal" or "more".
 "at" is the person's own clock time, written "YYYY-MM-DDTHH:MM", for something that happened at another time than now ("yesterday evening", "this morning at 8"). Leave it out when it happened just now.
 

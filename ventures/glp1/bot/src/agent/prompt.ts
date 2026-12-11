@@ -152,18 +152,34 @@ function recordLines(s: AgentState, nowMs: number, tz: string): string[] {
   const unit = shownUnit(s.profile);
   const from = nowMs - 14 * DAY;
   const rows: { atMs: number; text: string }[] = [];
-  for (const d of s.records.doses) if (d.occurredAt >= from) rows.push({ atMs: d.occurredAt, text: `dose ${fmtMg(d.amount)} ${d.unit}${d.site ? `, ${siteLabel(d.site, 'en').toLowerCase()}` : d.note ? `, ${d.note}` : ''}` });
-  for (const w of s.records.weights) if (w.occurredAt >= from) rows.push({ atMs: w.occurredAt, text: `weight ${fmtWeight(w.kg, unit, 'en')}` });
-  for (const x of s.records.symptoms) if (x.occurredAt >= from) rows.push({ atMs: x.occurredAt, text: `symptom ${x.kind}, grade ${x.grade} (${gradeLabel(x.grade, 'en').toLowerCase()})` });
+  for (const d of s.records.doses) if (d.occurredAt >= from) rows.push({ atMs: d.occurredAt, text: `[${d.id}] dose ${fmtMg(d.amount)} ${d.unit}${d.site ? `, ${siteLabel(d.site, 'en').toLowerCase()}` : d.note ? `, ${d.note}` : ''}` });
+  for (const w of s.records.weights) if (w.occurredAt >= from) rows.push({ atMs: w.occurredAt, text: `[${w.id}] weight ${fmtWeight(w.kg, unit, 'en')}` });
+  for (const x of s.records.symptoms) if (x.occurredAt >= from) rows.push({ atMs: x.occurredAt, text: `[${x.id}] symptom ${x.kind === 'other' ? `"${x.note ?? 'other'}"` : x.kind}, grade ${x.grade} (${gradeLabel(x.grade, 'en').toLowerCase()})` });
   rows.sort((a, b) => a.atMs - b.atMs);
-  const lines = ['Records of the last 14 days (oldest first, the person\'s local time):'];
+  const lines = [...totalLines(s, tz), 'Records of the last 14 days (oldest first, the person\'s local time, with the id of each entry):'];
   if (!rows.length) lines.push('- none');
   for (const r of rows) lines.push(`- ${stamp(r.atMs, tz)} ${r.text}`);
   const older = s.records.doses.length + s.records.weights.length + s.records.symptoms.length - rows.length;
   if (older > 0) lines.push(`(${older} older ${older === 1 ? 'entry' : 'entries'} not listed)`);
   const open = s.records.questions.filter((q) => !q.asked);
-  lines.push(open.length ? `Saved questions for the doctor: ${open.map((q, i) => `${i + 1}. "${q.text}"`).join(' ')}` : 'Saved questions for the doctor: none');
+  lines.push(open.length ? `Saved questions for the doctor, not yet answered: ${open.map((q) => `[${q.id}] "${q.text}"`).join(' ')}` : 'Saved questions for the doctor, not yet answered: none');
   return lines;
+}
+
+/** Everything logged so far, counted: for "how many shots since I started", and so the agent never says nothing was logged when the entry is only older. */
+function totalLines(s: AgentState, tz: string): string[] {
+  const unit = shownUnit(s.profile);
+  const by = <T extends { occurredAt: number }>(rows: T[]): T[] => [...rows].sort((a, b) => a.occurredAt - b.occurredAt);
+  const doses = by(s.records.doses);
+  const weights = by(s.records.weights);
+  const day = (ms: number): string => stamp(ms, tz).slice(0, 10);
+  const parts = [
+    doses.length ? `${plural(doses.length, 'dose')} (${doses.map((d) => `${day(d.occurredAt)} ${fmtMg(d.amount)} ${d.unit}`).slice(-12).join('; ')}${doses.length > 12 ? '; the older ones not listed' : ''})` : 'no doses',
+    weights.length ? `${plural(weights.length, 'weigh-in')} (the first ${fmtWeight(weights[0].kg, unit, 'en')} on ${day(weights[0].occurredAt)}, the latest ${fmtWeight(weights[weights.length - 1].kg, unit, 'en')} on ${day(weights[weights.length - 1].occurredAt)})` : 'no weigh-ins',
+    plural(s.records.symptoms.length, 'symptom'),
+    plural(s.records.questions.length, 'saved question'),
+  ];
+  return [`Everything logged since the first entry: ${parts.join('; ')}.`];
 }
 
 function weekLine(s: AgentState, nowMs: number, tz: string): string {

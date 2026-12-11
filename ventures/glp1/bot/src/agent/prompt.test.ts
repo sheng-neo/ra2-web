@@ -61,7 +61,7 @@ describe('the standing instructions', () => {
   it('name every medication, symptom, action and card the page accepts', () => {
     for (const brand of US_BRANDS) expect(INSTRUCTIONS).toContain(`"${brand}"`);
     for (const kind of SYMPTOM_ORDER) expect(INSTRUCTIONS).toContain(`"${kind}"`);
-    for (const type of ['set_profile', 'log_dose', 'log_weight', 'log_symptom', 'save_question', 'undo_last', 'set_contact']) expect(INSTRUCTIONS).toContain(`"type":"${type}"`);
+    for (const type of ['set_profile', 'log_dose', 'log_weight', 'log_symptom', 'save_question', 'undo_last', 'remove_entry', 'question_answered', 'set_contact']) expect(INSTRUCTIONS).toContain(`"type":"${type}"`);
     for (const card of ['chart', 'week', 'warning_signs', 'doctor_summary']) expect(INSTRUCTIONS).toContain(`"${card}"`);
   });
 
@@ -89,7 +89,8 @@ describe('the state block', () => {
     expect(ctx.stateBlock).toContain('- 18 or over: not known');
     expect(ctx.stateBlock).toContain('- medication: not known');
     expect(ctx.stateBlock).toContain('- current dose: not known');
-    expect(ctx.stateBlock).toContain('Records of the last 14 days (oldest first, the person\'s local time):\n- none');
+    expect(ctx.stateBlock).toContain('Everything logged since the first entry: no doses; no weigh-ins; 0 symptoms; 0 saved questions.');
+    expect(ctx.stateBlock).toContain('Records of the last 14 days (oldest first, the person\'s local time, with the id of each entry):\n- none');
     expect(ctx.stateBlock).toContain('Memory notes (what you know about the person beyond the records):\n- none');
     expect(ctx.stateBlock).toContain('Contact level: normal');
     expect(ctx.stateBlock).toContain('FOCUS (most important first):\n- nothing in particular');
@@ -123,12 +124,13 @@ describe('the state block', () => {
       'Still unknown: nothing',
       "Label facts for Zepbound (the label's words and sections are in KNOWLEDGE): dose steps 2.5, 5, 7.5, 10, 12.5, 15 mg; highest dose 15 mg; taken once weekly.",
       'Dose times: last dose logged Mon, Dec 7, 9:05 PM (2 days ago); next dose time by their schedule: Mon, Dec 14, 9:00 PM.',
-      '- 2026-11-30 21:00 dose 2.5 mg, left thigh',
-      '- 2026-11-30 21:00 weight 184.0 lb',
-      '- 2026-12-07 21:05 dose 2.5 mg',
-      '- 2026-12-09 10:00 weight 182.8 lb',
-      '- 2026-12-09 10:00 symptom nausea, grade 1 (mild)',
-      'Saved questions for the doctor: 1. "Can I change my dose day?"',
+      'Everything logged since the first entry: 2 doses (2026-11-30 2.5 mg; 2026-12-07 2.5 mg); 2 weigh-ins (the first 184.0 lb on 2026-11-30, the latest 182.8 lb on 2026-12-09); 1 symptom; 1 saved question.',
+      '- 2026-11-30 21:00 [r1] dose 2.5 mg, left thigh',
+      '- 2026-11-30 21:00 [r2] weight 184.0 lb',
+      '- 2026-12-07 21:05 [r3] dose 2.5 mg',
+      '- 2026-12-09 10:00 [r5] weight 182.8 lb',
+      '- 2026-12-09 10:00 [r6] symptom nausea, grade 1 (mild)',
+      'Saved questions for the doctor, not yet answered: [r7] "Can I change my dose day?"',
       'Last 7 days in numbers: doses logged 1 of 1 scheduled; weight change not enough weigh-ins; days with a symptom logged 1.',
       '- coffee on an empty stomach makes the nausea worse',
       'Contact level: less',

@@ -54,7 +54,7 @@ export function buildCsv(profile: Profile, rec: Records): string {
     rows.push([...when(r.occurredAt, r.tz), r.tz, type, label, String(value ?? ''), unit, note]);
   };
   const drugName = profile.regimen ? regimenLabel(profile.regimen, profile.region, 'en') : '';
-  for (const r of rec.doses) push(r, c.dose, drugName, r.amount, doseUnitLabel(r.unit, 'en'), r.site ? siteLabel(r.site, 'en') : '');
+  for (const r of rec.doses) push(r, c.dose, drugName, r.amount, doseUnitLabel(r.unit, 'en'), r.site ? siteLabel(r.site, 'en') : (r.note ?? ''));
   for (const r of rec.weights) push(r, c.weight, c.weight, Math.round(fromKg(r.kg, profile.weightUnit) * 10) / 10, unitLabel(profile.weightUnit, 'en'));
   for (const r of rec.symptoms) {
     // The title of the alert card that was shown (detail cards are off, as in the launch build).

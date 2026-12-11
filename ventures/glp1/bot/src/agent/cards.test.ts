@@ -2,6 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { guideOverdose, MED_GUIDES } from '../../../app/src/core/medGuide';
 import { fmtDay } from '../../../app/src/core/tz';
+import { CHART_SCALE } from '../chart';
 import { REUSED } from '../templates';
 import { buildCard, chartLinesSinceFirst, doctorSummaryText, WARNING_TITLE, warningCard } from './cards';
 import { failureCopy } from './errors';
@@ -34,6 +35,10 @@ describe('the model only names a card; the page draws it', () => {
     expect(card.svg).toContain('stroke-dasharray="5 4"');
     expect(card.text).toBe(`${REUSED.chartNote}\n\n${REUSED.chartLines}`);
     expect(card.text).toContain('It is not a measurement and cannot be used to adjust your dose.');
+    // The picture says what the numbers are, and which dose each mark is.
+    expect(card.svg).toContain(`>${CHART_SCALE}</text>`);
+    expect(card.svg).toMatch(/>[A-Z][a-z]{2} \d{1,2} · 2\.5 mg<\/text>/);
+    expect(card.svg).toMatch(/>[A-Z][a-z]{2} \d{1,2} · 5 mg<\/text>/);
   });
 
   it('chart: a new person gets it from the day before their first dose, not two weeks of zero', async () => {

@@ -697,7 +697,7 @@ function chart(t: Turn): void {
   if (points.length < 2) return say(t, NEW.chartEmpty);
   t.out.push({
     text: `${REUSED.chartNote}\n\n${REUSED.chartLines}`,
-    image: { svg: chartSvg(points, t.now, mg.map((d) => d.atMs), t.tz), alt: REUSED.chartTitle },
+    image: { svg: chartSvg(points, t.now, mg, t.tz), alt: REUSED.chartTitle },
   });
 }
 

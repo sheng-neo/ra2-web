@@ -269,6 +269,13 @@ function cleanAction(raw: unknown, ctx: ValidateContext, dropped: string[]): Act
         return null;
       }
       return { type: 'set_contact', level: raw.level };
+    case 'remove_entry':
+    case 'question_answered':
+      if (typeof raw.id !== 'string' || !/^r\d{1,7}$/.test(raw.id)) {
+        dropped.push(raw.type === 'remove_entry' ? 'removing an entry: which one could not be read' : 'marking a question as answered: which one could not be read');
+        return null;
+      }
+      return { type: raw.type, id: raw.id };
     default:
       dropped.push('an entry of a kind I do not know');
       return null;
