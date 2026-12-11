@@ -70,7 +70,8 @@ export function timelineInput(s: AgentState, nowMs: number, tz: string, knowledg
 }
 
 export function proactiveInput(s: AgentState, nowMs: number, tz: string, knowledgeIds: string[]): ProactiveInput {
-  return { ...timelineInput(s, nowMs, tz, knowledgeIds), contact: s.contact, proactive: s.proactive };
+  const crises = s.alerts.filter((a) => a.card === 'crisis' && a.atMs <= nowMs);
+  return { ...timelineInput(s, nowMs, tz, knowledgeIds), contact: s.contact, proactive: s.proactive, lastCrisisMs: crises.length ? crises[crises.length - 1].atMs : null };
 }
 
 /** The last seven days in numbers, with the app's own counting. */
@@ -117,6 +118,7 @@ function profileLines(s: AgentState, nowMs: number, tz: string): string[] {
   } else lines.push('- started on: not known');
   lines.push(`- weight unit: ${p.weightUnit ?? 'not known'}`);
   lines.push(`- also takes insulin or a sulfonylurea: ${yesNo(p.insulinOrSU)}`);
+  if (p.otherMeds) lines.push(`- other medicines they named: ${p.otherMeds}`);
   lines.push(`- course: ${{ active: 'taking the medication', paused: 'paused', stopped: 'stopped' }[p.course]}`);
   const unknown = UNKNOWN_FIELDS.filter(([key]) => p[key] === null).map(([, words]) => words);
   lines.push(unknown.length ? `Still unknown: ${unknown.join('; ')}` : 'Still unknown: nothing');
@@ -189,6 +191,11 @@ export function buildStateBlock(s: AgentState, nowMs: number, tz: string, focus:
   lines.push('Memory notes (what you know about the person beyond the records):');
   if (s.memory.length) for (const m of s.memory) lines.push(`- ${m.text}`);
   else lines.push('- none');
+  const forgotten = (s.forgotten ?? []).filter((f) => s.turn - f.turn < HISTORY_TURNS);
+  if (forgotten.length) {
+    lines.push('Deleted by the person from what you remember. Do not use these or bring them up, even where they are still in the conversation; if asked, say they were deleted. Only if the person tells you again may you use it:');
+    for (const f of forgotten) lines.push(`- ${f.text}`);
+  }
   lines.push(`Contact level: ${s.contact}`);
   if (s.pageNotes.length) {
     lines.push('Page notes:');

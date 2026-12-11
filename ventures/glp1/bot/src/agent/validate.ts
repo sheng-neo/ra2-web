@@ -116,6 +116,10 @@ function cleanSchedule(v: unknown): AgentSchedule | null {
   return null;
 }
 
+/** The longest "otherMeds" and the longest words of an "other" symptom that are kept. */
+export const OTHER_MEDS_MAX = 120;
+export const SYMPTOM_TEXT_MAX = 60;
+
 const FIELD_WORDS: Record<string, string> = {
   adult: 'whether you are 18 or older',
   medication: 'your medication',
@@ -124,6 +128,7 @@ const FIELD_WORDS: Record<string, string> = {
   startedOn: 'the day you started',
   weightUnit: 'your weight unit',
   insulinOrSU: 'whether you take insulin or a sulfonylurea',
+  otherMeds: 'your other medicines',
   courseStatus: 'whether you are taking the medication at the moment',
 };
 
@@ -170,6 +175,10 @@ function cleanProfileFields(raw: unknown, ctx: ValidateContext, dropped: string[
         break;
       case 'courseStatus':
         if (v === 'active' || v === 'paused' || v === 'stopped') out.courseStatus = v;
+        else bad(key);
+        break;
+      case 'otherMeds':
+        if (typeof v === 'string' && v.trim() && v.trim().length <= OTHER_MEDS_MAX) out.otherMeds = v.trim();
         else bad(key);
         break;
       default:
@@ -233,13 +242,16 @@ function cleanAction(raw: unknown, ctx: ValidateContext, dropped: string[]): Act
       return { type: 'log_weight', value: raw.value, unit: raw.unit, ...(at !== undefined ? { atMs: at } : {}) };
     }
     case 'log_symptom': {
-      if (typeof raw.kind !== 'string' || !(SYMPTOM_ORDER as string[]).includes(raw.kind) || (raw.grade !== 1 && raw.grade !== 2 && raw.grade !== 3)) {
+      const other = raw.kind === 'other';
+      const text = typeof raw.text === 'string' ? raw.text.trim() : '';
+      const known = typeof raw.kind === 'string' && (SYMPTOM_ORDER as string[]).includes(raw.kind);
+      if ((!known && !other) || (other && (!text || text.length > SYMPTOM_TEXT_MAX)) || (raw.grade !== 1 && raw.grade !== 2 && raw.grade !== 3)) {
         dropped.push('a symptom: its kind or how bad it is could not be read');
         return null;
       }
       const at = entryTime(raw, ctx, 'a symptom', dropped);
       if (at === false) return null;
-      return { type: 'log_symptom', kind: raw.kind as SymptomKind, grade: raw.grade, ...(at !== undefined ? { atMs: at } : {}) };
+      return { type: 'log_symptom', kind: other ? 'other' : (raw.kind as SymptomKind), grade: raw.grade, ...(other ? { text } : {}), ...(at !== undefined ? { atMs: at } : {}) };
     }
     case 'save_question': {
       const text = typeof raw.text === 'string' ? raw.text.trim() : '';

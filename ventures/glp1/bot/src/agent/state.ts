@@ -32,7 +32,7 @@ export const HISTORY_TURNS = 12;
 export const HISTORY_KEPT = 40;
 
 export function emptyProfile(): AgentProfile {
-  return { adult: null, medication: null, doseMg: null, schedule: null, startedOn: null, weightUnit: null, insulinOrSU: null, course: 'active' };
+  return { adult: null, medication: null, doseMg: null, schedule: null, startedOn: null, weightUnit: null, insulinOrSU: null, otherMeds: null, course: 'active' };
 }
 
 export function initialState(): AgentState {

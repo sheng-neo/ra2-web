@@ -28,6 +28,8 @@ export interface AgentProfile {
   startedOn: string | null;
   weightUnit: AgentWeightUnit | null;
   insulinOrSU: boolean | null;
+  /** Other medicines the person named, in their words. Missing in states saved before it existed. */
+  otherMeds?: string | null;
   course: AgentCourse;
 }
 
@@ -40,6 +42,7 @@ export interface ProfileFields {
   startedOn?: string;
   weightUnit?: AgentWeightUnit;
   insulinOrSU?: boolean;
+  otherMeds?: string;
   courseStatus?: AgentCourse;
 }
 
@@ -48,7 +51,7 @@ export type Action =
   | { type: 'set_profile'; fields: ProfileFields }
   | { type: 'log_dose'; amountMg?: number; site?: Site | null; siteText?: string; atMs?: number }
   | { type: 'log_weight'; value: number; unit: AgentWeightUnit; atMs?: number }
-  | { type: 'log_symptom'; kind: SymptomKind; grade: 1 | 2 | 3; atMs?: number }
+  | { type: 'log_symptom'; kind: SymptomKind | 'other'; grade: 1 | 2 | 3; text?: string; atMs?: number }
   | { type: 'save_question'; text: string }
   | { type: 'undo_last' }
   | { type: 'set_contact'; level: ContactLevel };
@@ -132,6 +135,8 @@ export interface AgentState {
   /** Counter of the person's turns. */
   turn: number;
   memory: MemoryNote[];
+  /** Notes the person deleted, while their words may still be in the history the model gets. Missing in older states. */
+  forgotten?: { text: string; turn: number }[];
   contact: ContactLevel;
   /** The conversation as the model is given it, oldest first. Only the last turns are sent. */
   history: HistoryTurn[];

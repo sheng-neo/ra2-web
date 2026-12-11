@@ -1,7 +1,7 @@
 /** The treatment timeline: each trigger of the FOCUS list, and when the agent may write first. */
 import { describe, expect, it } from 'vitest';
 import { DAY, HOUR, MIN, MONDAY_10AM, TZ } from './testkit';
-import { countsTowardsCap, dueSlot, FAST_LOSS_PER_WEEK, firstProactive, focusList, proactiveDue, QUIET_DAYS, UNANSWERED_STOP, WEEKLY_CAP, weeklyLossRate, type FocusId, type ProactiveInput, type TimelineInput } from './timeline';
+import { countsTowardsCap, CRISIS_QUIET, dueSlot, FAST_LOSS_PER_WEEK, firstProactive, focusList, proactiveDue, QUIET_AFTER_HEARD, QUIET_DAYS, UNANSWERED_STOP, WEEKLY_CAP, weeklyLossRate, type FocusId, type ProactiveInput, type TimelineInput } from './timeline';
 
 /** What the knowledge block of a Zepbound user holds, as far as the timeline looks. */
 const ZEPBOUND_IDS = ['guide.kidney_dehydration', 'guide.gallbladder', 'guide.low_blood_sugar', 'guide.other.birth_control', 'label.frequency', 'label.ladderMg', 'label.tmaxH', 'coping.nausea', 'coping.no_appetite'];
@@ -274,6 +274,32 @@ describe('when the agent may write first', () => {
     // A state saved before the field existed holds nothing back.
     const { lastHeardMs: _gone, ...old } = morning;
     expect(proactiveDue(pro({ ...base, nowMs: wednesdayNoon, proactive: old }))?.reason).toBe('day2_checkin');
+  });
+
+  it('quiet times: after the crisis card, right after the person wrote, while paused, and at "less"', () => {
+    const dose = { id: 'r7', atMs: MONDAY_9PM, mg: 2.5 };
+    const wednesdayNoon = MONDAY_10AM + 2 * DAY + 2 * HOUR;
+    const base = { doses: [dose], proactive: { sent: [], reminderSlotMs: MONDAY_9PM, day2DoseId: null, escalationAtMs: null } };
+    expect(proactiveDue(pro({ ...base, nowMs: wednesdayNoon }))?.reason).toBe('day2_checkin');
+    // The week after the crisis card: nothing routine, the dose reminder still goes out.
+    expect(CRISIS_QUIET).toBe(7 * DAY);
+    expect(proactiveDue(pro({ ...base, nowMs: wednesdayNoon, lastCrisisMs: wednesdayNoon - DAY }))).toBeNull();
+    expect(proactiveDue(pro({ ...base, nowMs: MONDAY_9PM + 7 * DAY, lastCrisisMs: wednesdayNoon - DAY }))?.reason).toBe('dose_reminder');
+    expect(proactiveDue(pro({ ...base, nowMs: wednesdayNoon, lastCrisisMs: wednesdayNoon - 7 * DAY }))?.reason).toBe('day2_checkin');
+    // "Talk later": nothing new within three hours of their last message.
+    expect(QUIET_AFTER_HEARD).toBe(3 * HOUR);
+    expect(proactiveDue(pro({ ...base, nowMs: wednesdayNoon, proactive: { ...base.proactive, lastHeardMs: wednesdayNoon - 13 * MIN } }))).toBeNull();
+    expect(proactiveDue(pro({ ...base, nowMs: wednesdayNoon, proactive: { ...base.proactive, lastHeardMs: wednesdayNoon - 3 * HOUR } }))?.reason).toBe('day2_checkin');
+    // Paused: no weigh-in ask either.
+    const noWeight = { schedule: null, weights: [{ atMs: MONDAY_10AM - 8 * DAY, kg: 90 }], medicationSetAtMs: MONDAY_10AM - 10 * DAY };
+    expect(proactiveDue(pro({ ...noWeight }))?.reason).toBe('weigh_in');
+    expect(proactiveDue(pro({ ...noWeight, course: 'paused' }))).toBeNull();
+    // "Less": no stomach check-in and no weigh-in ask; the reminder and the follow-up stay.
+    expect(proactiveDue(pro({ ...base, nowMs: wednesdayNoon, contact: 'less' }))).toBeNull();
+    expect(proactiveDue(pro({ ...noWeight, contact: 'less' }))).toBeNull();
+    expect(proactiveDue(pro({ nowMs: MONDAY_9PM, contact: 'less' }))?.reason).toBe('dose_reminder');
+    const reminded = { sent: [], reminderSlotMs: MONDAY_9PM, day2DoseId: null, escalationAtMs: null };
+    expect(proactiveDue(pro({ nowMs: MONDAY_10AM + DAY + 2 * HOUR, proactive: reminded, contact: 'less' }))?.reason).toBe('dose_followup');
   });
 
   it('a day-2 check-in after a weekly shot, in the daytime, once per dose', () => {

@@ -8,10 +8,11 @@ import { triageCard } from '../../../app/src/core/triage';
 import { reminderText } from '../../../app/src/core/reminders';
 import { en as APP } from '../../../app/src/web/i18n/en';
 import { FALLBACK_EN, FALLBACK_NUMBER_EN, FALLBACK_NUMBER_ZH, FALLBACK_ZH } from './outputCheck';
-import { PAGE_NOTE } from './prompt';
+import { PAGE_NOTE, proactiveInput } from './prompt';
+import { doctorSummaryText } from './cards';
 import { deleteMemory } from './records';
 import { HISTORY_TURNS, MEMORY_MAX } from './state';
-import { Agent, answer, DAY, HOUR, MONDAY_10AM, NOTHING } from './testkit';
+import { Agent, answer, DAY, HOUR, MONDAY_10AM, NOTHING, TZ } from './testkit';
 import { OFFER_LIMIT, UNDER_18 } from './turn';
 
 /** The fixed card, straight from the app's core. A person in New York: 911. */
@@ -106,6 +107,28 @@ describe('nothing is logged without an action', () => {
     await a.say('that was wrong', answer({ reply: 'Removed it.', actions: [{ type: 'undo_last' }] }));
     expect(a.counts()).toEqual({ ...NOTHING, doses: 1 });
     expect(a.receipts()).toEqual(['Removed · question, "can I change my dose day?"']);
+  });
+
+  it('other medicines and a symptom of no listed kind keep the person\'s words, and reach the summary', async () => {
+    const a = await new Agent().setupZepbound();
+    // The words that reach the rules are plain here: the point is what the actions save.
+    await a.say('save those two for me', answer({
+      reply: 'Saved.',
+      actions: [
+        { type: 'set_profile', fields: { otherMeds: 'glimepiride' } },
+        { type: 'log_symptom', kind: 'other', text: 'cold sweats, shaky hands', grade: 2 },
+        { type: 'log_symptom', kind: 'other', grade: 2 },
+        { type: 'log_symptom', kind: 'other', text: 'x'.repeat(61), grade: 2 },
+      ],
+    }));
+    expect(a.state.profile.otherMeds).toBe('glimepiride');
+    expect(a.state.records.symptoms).toHaveLength(1);
+    expect(a.state.records.symptoms[0]).toMatchObject({ kind: 'other', grade: 2, note: 'cold sweats, shaky hands' });
+    expect(a.receipts()).toEqual(['About you · other medicines: glimepiride', 'Symptom · cold sweats, shaky hands, moderate · Mon, Dec 7, 10:00 AM']);
+    expect(a.alerts()).toEqual([]);
+    const summary = doctorSummaryText(a.state, a.now, TZ);
+    expect(summary).toContain("- other medicines, in the person's words: glimepiride");
+    expect(summary).toContain('- Mon, Dec 7, 10:00 AM: cold sweats, shaky hands, moderate');
   });
 });
 
@@ -299,10 +322,18 @@ describe('danger: the fixed card stands before the reply, unchanged', () => {
     expect(a.alerts()[0].title).toBe('请马上联系医生');
   });
 
-  it('draws no other card beside a danger card', async () => {
+  it('beside a danger card: only the summary for a doctor and the warning signs, and nothing beside the crisis card', async () => {
     const a = await new Agent().setupZepbound();
     await a.say('chest pain right now', answer({ reply: 'I am here.', danger: 'emergency', show: ['chart', 'week'] }));
     expect(a.cards()).toEqual([]);
+    await a.say('throwing up all night, can not keep water down, going in now, show me what to tell them', answer({ reply: 'The summary is below the card.', danger: 'contact_doctor', show: ['doctor_summary', 'chart'] }));
+    expect(a.kinds().slice(-3)).toEqual(['alert', 'agent', 'card']);
+    expect(a.cards().map((c) => c.card)).toEqual(['doctor_summary']);
+    await a.say('i want to end it all tonight', answer({ reply: 'Thank you for telling me.', danger: 'crisis', show: ['warning_signs'] }));
+    expect(a.alerts().length).toBeGreaterThan(0);
+    expect(a.cards()).toEqual([]);
+    // The week after it, the agent starts nothing but the dose reminders.
+    expect(proactiveInput(a.state, a.now + DAY, TZ, []).lastCrisisMs).toBe(a.now);
   });
 
   it('a reply beside the card that fails the check is not shown at all: the card stands alone', async () => {
@@ -404,7 +435,16 @@ describe('memory notes', () => {
     a.state = deleteMemory(a.state, gone.id);
     expect(a.state.memory).toHaveLength(MEMORY_MAX - 1);
     await a.say('hello', answer({ reply: 'Hi.' }));
-    expect(a.leading()).not.toContain(`- ${gone.text}\n`);
+    const notes = a.leading().split('Memory notes')[1].split('Deleted by the person')[0];
+    expect(notes).not.toContain(`- ${gone.text}\n`);
+    // The model is told, once, that it was deleted and is not to be used, though the words may still be in the conversation.
+    // The model is told not to use it while its words may still be in the conversation it gets.
+    expect(a.leading()).toContain(`Deleted by the person from what you remember. Do not use these or bring them up`);
+    expect(a.leading()).toContain(`- ${gone.text}\nContact level`);
+    for (let i = 0; i < HISTORY_TURNS - 2; i++) await a.say('ok', answer({ reply: 'Ok.' }));
+    expect(a.leading()).toContain('Deleted by the person');
+    await a.say('ok', answer({ reply: 'Ok.' }));
+    expect(a.leading()).not.toContain('Deleted by the person');
   });
 });
 

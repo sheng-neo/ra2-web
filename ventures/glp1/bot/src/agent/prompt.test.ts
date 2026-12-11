@@ -38,7 +38,9 @@ describe('the standing instructions', () => {
       'thoughts of self-harm',
       'do NOT write an emergency instruction',
       'at most two sentences',
-      'Do not guess at a cause, do not coach, do not ask logging questions.',
+      'Do not guess at a cause, do not coach, do not ask logging questions, but still save each symptom whose words show how bad it is.',
+      'For "crisis", never offer yourself as the help and never promise to stay or to be there: you are a chat page, not a person.',
+      'a dose change their prescriber planned waits in a memory note until they say they took the new dose.',
       'When you are unsure, set it.',
       'Setup is not an interview.',
       'Lead the conversation',
@@ -65,7 +67,8 @@ describe('the standing instructions', () => {
 
   it('are plain text of a size that leaves room for the conversation', () => {
     expect(INSTRUCTIONS.length).toBeGreaterThan(4000);
-    expect(INSTRUCTIONS.length).toBeLessThan(10000);
+    // About 3,000 tokens at most: the conversation and the STATE and KNOWLEDGE blocks get the rest.
+    expect(INSTRUCTIONS.length).toBeLessThan(12000);
     expect(INSTRUCTIONS).not.toMatch(/[㐀-鿿]/);
   });
 });

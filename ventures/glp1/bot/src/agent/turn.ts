@@ -28,7 +28,7 @@ import { recoverAnswer } from './recover';
 import { addMemory, applyActions } from './records';
 import { clone, HISTORY_KEPT, labelNumbers, medicationOf } from './state';
 import { FOCUS_WORDS, type FocusItem, type ProactiveDue } from './timeline';
-import type { AgentState, AlertEvent, ChatItem, ModelTier, ProactiveReason } from './types';
+import type { AgentState, AlertEvent, ChatItem, ModelTier, ProactiveReason, ShowKind } from './types';
 import { validateOutput } from './validate';
 
 export interface SampleOptions {
@@ -203,6 +203,9 @@ function markDiscussed(s: AgentState, focus: FocusItem[], reply: string | null, 
 /** The app's own words for a person under 18. */
 export const UNDER_18 = `${REUSED.under18Title}. ${REUSED.under18Body}`;
 
+/** The cards that may stand under a danger card: they help the person act on it. */
+const BESIDE_ALERT: ShowKind[] = ['doctor_summary', 'warning_signs'];
+
 export async function runUserTurn(state: AgentState, text: string, deps: TurnDeps): Promise<TurnResult> {
   const { nowMs, tz } = deps;
   const items: ChatItem[] = [];
@@ -298,8 +301,15 @@ export async function runUserTurn(state: AgentState, text: string, deps: TurnDep
   for (const part of out.dropped) emit({ kind: 'notice', text: `Not saved: ${part}. Nothing was saved for that part.` });
   for (const line of applied.notSaved) emit({ kind: 'notice', text: line });
 
-  // 7. The cards the model asked for. None beside a danger card.
-  if (!request && !applied.becameMinor) for (const kind of out.show) emit(buildCard(kind, s, nowMs, tz));
+  // 7. The cards the model asked for. Beside a danger card only the two that help the person act
+  // on it (the summary for a doctor, the warning signs), and nothing beside the crisis card.
+  if (!applied.becameMinor) {
+    const crisis = request?.crisis ?? false;
+    for (const kind of out.show) {
+      if (request && (crisis || !BESIDE_ALERT.includes(kind))) continue;
+      emit(buildCard(kind, s, nowMs, tz));
+    }
+  }
 
   if (!applied.becameMinor) {
     markDiscussed(s, ctx.focus, replaced ? null : reply, nowMs, tz);

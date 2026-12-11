@@ -120,6 +120,10 @@ function setProfile(s: AgentState, fields: ProfileFields, ctx: ApplyContext, out
     p.insulinOrSU = fields.insulinOrSU;
     out.saved.push(`About you · insulin or a sulfonylurea: ${fields.insulinOrSU ? 'yes' : 'no'}`);
   }
+  if (fields.otherMeds !== undefined && fields.otherMeds !== p.otherMeds) {
+    p.otherMeds = fields.otherMeds;
+    out.saved.push(`About you · other medicines: ${fields.otherMeds}`);
+  }
   if (fields.courseStatus !== undefined && fields.courseStatus !== p.course) {
     p.course = fields.courseStatus;
     out.saved.push(`About you · ${{ active: 'taking the medication', paused: 'medication paused', stopped: 'medication stopped' }[fields.courseStatus]}`);
@@ -263,12 +267,14 @@ export function applyActions(state: AgentState, actions: Action[], ctx: ApplyCon
         break;
       }
       case 'log_symptom': {
-        const hits = alertHits(triageSymptom(a.kind, a.grade, triageCtx(s.profile)), F.triageDetailCards);
-        const row = { ...base(s, ctx, a.atMs), kind: a.kind, grade: a.grade, ...storedHit(hits[0] ?? null) };
+        // A symptom of no listed kind keeps the person's words and raises no card of its own.
+        const hits = a.kind === 'other' ? [] : alertHits(triageSymptom(a.kind, a.grade, triageCtx(s.profile)), F.triageDetailCards);
+        const row = { ...base(s, ctx, a.atMs), kind: a.kind, grade: a.grade, ...(a.kind === 'other' ? { note: a.text } : {}), ...storedHit(hits[0] ?? null) };
         s.records.symptoms.push(row);
         remember(s, 'symptoms', row.id);
         out.severeHits.push(...hits);
-        out.saved.push(`Symptom · ${symptomLabel(a.kind, 'en')}, ${gradeLabel(a.grade, 'en').toLowerCase()} · ${at(row.occurredAt, ctx.tz)}`);
+        const name = a.kind === 'other' ? (a.text ?? symptomLabel('other', 'en')) : symptomLabel(a.kind, 'en');
+        out.saved.push(`Symptom · ${name}, ${gradeLabel(a.grade, 'en').toLowerCase()} · ${at(row.occurredAt, ctx.tz)}`);
         break;
       }
       case 'save_question': {
@@ -307,6 +313,10 @@ export function addMemory(s: AgentState, text: string, nowMs: number): boolean {
 
 export function deleteMemory(state: AgentState, id: string): AgentState {
   const s = clone(state);
+  const gone = s.memory.find((m) => m.id === id);
   s.memory = s.memory.filter((m) => m.id !== id);
+  // The words may still be in the conversation the model is given: it is told not to use them
+  // for as long as they can be there.
+  if (gone) s.forgotten = [...(s.forgotten ?? []), { text: gone.text, turn: s.turn }].slice(-10);
   return s;
 }

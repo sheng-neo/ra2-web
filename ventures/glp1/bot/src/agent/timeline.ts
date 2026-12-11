@@ -335,12 +335,18 @@ export const CHECKIN_HOURS = { from: 10, to: 21 };
 export const WEIGH_IN_HOURS = { from: 8, to: 12 };
 /** After this many messages in a row with no answer, the agent writes first only for a dose reminder. */
 export const UNANSWERED_STOP = 2;
+/** After the crisis card, the agent starts nothing but the dose reminders for this long. */
+export const CRISIS_QUIET = 7 * DAY;
+/** The agent does not start a conversation this soon after the person last wrote ("talk later"). */
+export const QUIET_AFTER_HEARD = 3 * HOUR;
 /** The check-in after a dose increase goes out this many days after it. */
 const ESCALATION_CHECKIN = { fromDay: 4, toDay: 7 };
 
 export interface ProactiveInput extends TimelineInput {
   contact: ContactLevel;
   proactive: ProactiveState;
+  /** When the crisis card was last shown. */
+  lastCrisisMs?: number | null;
 }
 
 export interface ProactiveDue {
@@ -392,8 +398,9 @@ function reminderSlot(inp: ProactiveInput): number | null {
  * The one reason, if any, for the agent to write first at this moment: a dose reminder at the
  * dose time, then, the day after a weekly reminder with nothing logged, one question whether it
  * is done, then a day-2 check-in after a weekly shot, then a check-in in the week after a
- * dose increase, then the weekly weigh-in ask. Nothing once the weekly cap is used up, and
- * nothing but a reminder while messages go unanswered.
+ * dose increase, then the weekly weigh-in ask. Nothing once the weekly cap is used up; nothing
+ * but a reminder while messages go unanswered, in the week after the crisis card, or within a
+ * few hours of the person's last message. At contact level "less", no routine check-ins.
  */
 export function proactiveDue(inp: ProactiveInput): ProactiveDue | null {
   if (inp.medicationSetAtMs === null) return null;
@@ -413,13 +420,20 @@ export function proactiveDue(inp: ProactiveInput): ProactiveDue | null {
     };
   }
   if (capLeft <= 0) return null;
+  // After the crisis card the routine questions wait: the person decides when to pick them up.
+  if (inp.lastCrisisMs != null && nowMs - inp.lastCrisisMs < CRISIS_QUIET) return null;
   // The person does not answer: no second message the same day, and after two in a row, only
   // the dose reminders until they write again.
   const heard = inp.proactive.lastHeardMs;
   if (heard !== undefined) {
     const unanswered = inp.proactive.sent.filter((p) => p.atMs > heard && p.atMs <= nowMs);
     if (unanswered.length >= UNANSWERED_STOP || unanswered.some((p) => day(p.atMs, tz) === day(nowMs, tz))) return null;
+    // They just wrote, maybe "talk later": the agent does not start a new topic so soon.
+    if (nowMs - heard < QUIET_AFTER_HEARD) return null;
   }
+  // "Less" means the dose reminders, the question about a dose not logged, and the check-in after
+  // an increase: no routine stomach check-ins and no weigh-in asks.
+  const less = inp.contact === 'less';
   const inCheckinHours = hour >= CHECKIN_HOURS.from && hour < CHECKIN_HOURS.to;
 
   const last = lastDose(inp);
@@ -440,7 +454,7 @@ export function proactiveDue(inp: ProactiveInput): ProactiveDue | null {
     }
   }
 
-  if (active && inp.weekly === true && !inp.oral && last && inCheckinHours && inp.proactive.day2DoseId !== last.id) {
+  if (active && !less && inp.weekly === true && !inp.oral && last && inCheckinHours && inp.proactive.day2DoseId !== last.id) {
     const n = daysBetween(last.atMs, nowMs, tz);
     if ((n === 2 || n === 3) && !talkedToday(inp, 'post_dose_stomach')) {
       return {
@@ -465,7 +479,8 @@ export function proactiveDue(inp: ProactiveInput): ProactiveDue | null {
     }
   }
 
-  if (hour >= WEIGH_IN_HOURS.from && hour < WEIGH_IN_HOURS.to && nowMs - inp.medicationSetAtMs >= DAY) {
+  // No weigh-in asks while the person has paused or stopped.
+  if (active && !less && hour >= WEIGH_IN_HOURS.from && hour < WEIGH_IN_HOURS.to && nowMs - inp.medicationSetAtMs >= DAY) {
     const weights = inp.weights.filter((w) => w.atMs <= nowMs);
     const lastWeight = weights.length ? Math.max(...weights.map((w) => w.atMs)) : null;
     const since = lastWeight !== null ? daysBetween(lastWeight, nowMs, tz) : null;

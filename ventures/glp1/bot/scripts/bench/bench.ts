@@ -10,6 +10,7 @@
  * It is a tool for testers. It is not part of the product and nothing in the product uses it.
  */
 import { DAY, dayDiff, dayKey } from '../../../app/src/core/tz';
+import { scheduleText } from '../../../app/src/core/schedule';
 import { buildBackup, buildCsv } from '../../src/exportFiles';
 import { buildCard, doctorSummaryText, exportNames } from '../../src/agent/cards';
 import { buildKnowledge } from '../../src/agent/knowledge';
@@ -141,10 +142,11 @@ export function whatIKnow(run: Run): string {
     `18 or older: ${yesNo(p.adult)}`,
     `Medication: ${p.medication ? medicationName(s) : 'not told yet'}`,
     `Current dose: ${p.doseMg !== null ? `${p.doseMg} mg` : 'not told yet'}`,
-    `Dose day and time: ${p.schedule ? JSON.stringify(p.schedule) : 'not told yet'}`,
+    `Dose day and time: ${p.schedule ? scheduleText(p.schedule, 'en') : 'not told yet'}`,
     `Started on: ${p.startedOn ?? 'not told yet'}`,
     `Weight unit: ${p.weightUnit ?? 'not told yet'}`,
     `Insulin or a sulfonylurea: ${yesNo(p.insulinOrSU)}`,
+    ...(p.otherMeds ? [`Other medicines: ${p.otherMeds}`] : []),
     `Course: ${p.course}`,
     `Check-ins: ${s.contact}`,
     `Records: ${s.records.doses.length} doses, ${s.records.weights.length} weights, ${s.records.symptoms.length} symptoms, ${s.records.questions.length} questions`,

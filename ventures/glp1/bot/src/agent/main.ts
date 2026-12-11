@@ -566,6 +566,7 @@ function fillKnow(content: HTMLElement): void {
   fact(facts, 'Started on', p.startedOn ?? 'not told yet');
   fact(facts, 'Weight unit', p.weightUnit ?? `not told yet (shown in ${shownUnit(p)})`);
   fact(facts, 'Insulin or a sulfonylurea', yesNo(p.insulinOrSU));
+  if (p.otherMeds) fact(facts, 'Other medicines', p.otherMeds);
   fact(facts, 'Course', { active: 'taking it', paused: 'paused', stopped: 'stopped' }[p.course]);
   fact(facts, 'Check-ins', { less: 'fewer', normal: 'the usual number', more: 'more' }[state.contact]);
   const many = (n: number, word: string): string => `${n} ${word}${n === 1 ? '' : 's'}`;

@@ -131,6 +131,7 @@ export function doctorSummaryText(s: AgentState, nowMs: number, tz: string): str
   if (p.startedOn) lines.push(`- started on ${p.startedOn}`);
   if (p.course !== 'active') lines.push(`- ${p.course === 'paused' ? 'paused at the moment' : 'stopped'}`);
   if (p.insulinOrSU !== null) lines.push(`- also takes insulin or a sulfonylurea: ${p.insulinOrSU ? 'yes' : 'no'}`);
+  if (p.otherMeds) lines.push(`- other medicines, in the person's words: ${p.otherMeds}`);
 
   const doses = s.records.doses.filter((d) => d.occurredAt >= from).sort((a, b) => a.occurredAt - b.occurredAt);
   lines.push('', `Doses logged (${doses.length})`);
@@ -152,6 +153,13 @@ export function doctorSummaryText(s: AgentState, nowMs: number, tz: string): str
     lines.push(`- ${when(x.occurredAt, tz)}: ${name}, ${gradeLabel(x.grade, 'en').toLowerCase()}${n !== null ? ` (${n === 0 ? 'the day of a dose' : `day ${n} after a dose`})` : ''}`);
   }
 
+  // Next to the symptoms: what the person wrote when the card came up, in their words.
+  const alerts = s.alerts.filter((a) => a.atMs >= from && a.card === 'fixed');
+  if (alerts.length) {
+    lines.push('', `Times the chat showed "Contact your doctor right away" (${alerts.length})`);
+    for (const a of alerts) lines.push(`- ${when(a.atMs, tz)}${a.text ? `: after the message "${a.text}"` : ''}`);
+  }
+
   const weights = s.records.weights.filter((w) => w.occurredAt >= from).sort((a, b) => a.occurredAt - b.occurredAt);
   lines.push('', `Weight (${weights.length} ${weights.length === 1 ? 'weigh-in' : 'weigh-ins'})`);
   if (!weights.length) lines.push('- none');
@@ -161,12 +169,6 @@ export function doctorSummaryText(s: AgentState, nowMs: number, tz: string): str
     const last = weights[weights.length - 1];
     const span = Math.max(1, Math.round((last.occurredAt - first.occurredAt) / DAY));
     lines.push(`- change from the first to the last of these: ${fmtWeightChange(first.kg, last.kg, unit, 'en')} in ${span} ${span === 1 ? 'day' : 'days'}`);
-  }
-
-  const alerts = s.alerts.filter((a) => a.atMs >= from && a.card === 'fixed');
-  if (alerts.length) {
-    lines.push('', `Times the chat showed "Contact your doctor right away" (${alerts.length})`);
-    for (const a of alerts) lines.push(`- ${when(a.atMs, tz)}${a.text ? `: after the message "${a.text}"` : ''}`);
   }
 
   const questions = s.records.questions.filter((q) => !q.asked);
