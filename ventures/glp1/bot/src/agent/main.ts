@@ -14,6 +14,7 @@ import { scheduleText } from '../../../app/src/core/schedule';
 import { DAY, HOUR } from '../../../app/src/core/tz';
 import { buildBackup, buildCsv } from '../exportFiles';
 import { buildCard, doctorSummaryText, exportNames, warningCard } from './cards';
+import { buildTestLog } from './testLog';
 import { demoSample } from './demo';
 import { failureCopy } from './errors';
 import { buildKnowledge } from './knowledge';
@@ -243,7 +244,6 @@ function showMode(): void {
           : 'A test of a conversational agent. Records stay in this browser.';
   el('tier-quick').setAttribute('aria-pressed', String(tier === 'quick'));
   el('tier-default').setAttribute('aria-pressed', String(tier === 'default'));
-  el('export').hidden = downloads === null;
 }
 
 function setBusy(on: boolean, text = 'Thinking...'): void {
@@ -483,14 +483,41 @@ function fillKnow(content: HTMLElement): void {
 function fillExport(content: HTMLElement): void {
   const names = exportNames(now(), tz);
   const profile = appProfile(state, tz);
-  content.appendChild(node('p', '', 'Each file is offered to you to save. Nothing is sent anywhere.'));
-  content.appendChild(button('ctl', `Backup (${names.json})`, () => void saveFile(names.json, JSON.stringify(buildBackup(profile, state.records, now())))));
-  content.appendChild(button('ctl', `Spreadsheet (${names.csv})`, () => void saveFile(names.csv, buildCsv(profile, state.records))));
-  content.appendChild(button('ctl', `Summary for a doctor visit (${names.summary})`, () => void saveFile(names.summary, doctorSummaryText(state, now(), tz))));
+  if (downloads) {
+    content.appendChild(node('p', '', 'Each file is offered to you to save. Nothing is sent anywhere.'));
+    content.appendChild(button('ctl', `Backup (${names.json})`, () => void saveFile(names.json, JSON.stringify(buildBackup(profile, state.records, now())))));
+    content.appendChild(button('ctl', `Spreadsheet (${names.csv})`, () => void saveFile(names.csv, buildCsv(profile, state.records))));
+    content.appendChild(button('ctl', `Summary for a doctor visit (${names.summary})`, () => void saveFile(names.summary, doctorSummaryText(state, now(), tz))));
+  }
   content.appendChild(button('ctl', 'Show the summary in the chat', () => {
     closeSheet();
     add(buildCard('doctor_summary', state, now(), tz));
   }));
+
+  // The test log: everything in this test conversation, for the person to send to the team.
+  content.appendChild(node('h3', '', 'Test log'));
+  content.appendChild(node('p', 'note', 'This whole conversation and what the agent was given, as text. It holds everything you wrote: send it only to people you want to read it.'));
+  const log = buildTestLog(entries, state, { nowMs: now(), tz, tier, mode });
+  const box = node('textarea', 'log') as HTMLTextAreaElement;
+  box.readOnly = true;
+  box.value = log;
+  box.setAttribute('aria-label', 'Test log');
+  const copied = node('p', 'note', '');
+  const copy = button('ctl', 'Copy the test log', () => {
+    // Copying can be blocked in this view; the text can then be selected by hand.
+    box.focus();
+    box.select();
+    box.setSelectionRange(0, log.length);
+    const done = (ok: boolean): void => {
+      copied.textContent = ok ? 'Copied. Paste it where you want to send it.' : 'Copying is blocked here. Press and hold in the box, choose Select All, then Copy.';
+    };
+    if (navigator.clipboard?.writeText) navigator.clipboard.writeText(log).then(() => done(true), () => done(document.execCommand?.('copy') ?? false));
+    else done(document.execCommand?.('copy') ?? false);
+  });
+  content.appendChild(copy);
+  if (downloads) content.appendChild(button('ctl', `Save the test log (${names.log})`, () => void saveFile(names.log, log)));
+  content.appendChild(copied);
+  content.appendChild(box);
 }
 
 // ── Wiring ───────────────────────────────────────────────────────────────────

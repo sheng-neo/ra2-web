@@ -351,6 +351,18 @@ main > * {
 .error .detail {
   align-self: stretch;
 }
+textarea.log {
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 180px;
+  font: 12px/1.4 ui-monospace, Menlo, monospace;
+  color: inherit;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 6px 8px;
+  resize: vertical;
+}
 .error .detail summary {
   cursor: pointer;
 }

@@ -175,7 +175,7 @@ export function buildCard(kind: ShowKind, s: AgentState, nowMs: number, tz: stri
 }
 
 /** The two export files of the first bot, in the app's formats, and the summary as text. */
-export function exportNames(nowMs: number, tz: string): { json: string; csv: string; summary: string } {
+export function exportNames(nowMs: number, tz: string): { json: string; csv: string; summary: string; log: string } {
   const date = dateKey(nowMs, tz);
-  return { json: REUSED.jsonName(date), csv: REUSED.csvName(date), summary: `plaindose-summary-${date}.txt` };
+  return { json: REUSED.jsonName(date), csv: REUSED.csvName(date), summary: `plaindose-summary-${date}.txt`, log: `plaindose-test-log-${date}.txt` };
 }
