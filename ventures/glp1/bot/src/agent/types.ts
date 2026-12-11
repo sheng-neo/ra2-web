@@ -93,13 +93,17 @@ export interface AlertEvent {
   text?: string;
 }
 
-export type ProactiveReason = 'dose_reminder' | 'day2_checkin' | 'escalation_checkin' | 'weigh_in';
+export type ProactiveReason = 'dose_reminder' | 'dose_followup' | 'day2_checkin' | 'escalation_checkin' | 'weigh_in';
 
 export interface ProactiveState {
   /** Messages the agent started, newest last. */
   sent: { atMs: number; reason: ProactiveReason }[];
   /** The dose time the last reminder was for. */
   reminderSlotMs: number | null;
+  /** The dose time the last "is it done?" follow-up was for. Missing in states saved before it existed. */
+  followupSlotMs?: number | null;
+  /** When the person last wrote. Missing in states saved before it existed: then nothing is held back for it. */
+  lastHeardMs?: number;
   /** The dose the last day-2 check-in was for. */
   day2DoseId: string | null;
   /** The dose increase (its time) the last check-in was for. */

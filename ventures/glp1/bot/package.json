@@ -14,7 +14,8 @@
     "build:agent": "vite build -c vite.agent.config.ts && node scripts/inline-agent.mjs",
     "prompt:sample": "vitest run -c vitest.prompt.config.ts",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "build:bench": "vite build -c vite.bench.config.ts"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",

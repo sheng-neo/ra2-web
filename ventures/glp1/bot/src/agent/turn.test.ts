@@ -37,6 +37,8 @@ describe('one call per turn', () => {
     await a.say('yes', answer({ reply: 'Thanks.' }));
     expect(a.calls[1].options.modelTier).toBe('quick');
     expect(a.kinds()).toEqual(['agent']);
+    // The page remembers when the person last wrote, so it does not chase them.
+    expect(a.state.proactive.lastHeardMs).toBe(a.now);
   });
 
   it('gives the model the last turns only, and its own earlier answers as JSON', async () => {

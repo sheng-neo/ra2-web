@@ -45,10 +45,28 @@ function chartCard(s: AgentState, nowMs: number, tz: string): CardItem {
   const schedule = appSchedule(s.profile);
   const last = doses.length ? doses[doses.length - 1].atMs : null;
   const next = s.profile.course === 'active' && s.profile.schedule ? nextDueMs(schedule, last, nowMs, tz) : null;
-  const points = doses.length ? exposureCurve({ doses, params: pk, intervalH: intervalHours(schedule), nowMs, nextDueMs: next }) : [];
+  // A person who started less than two weeks ago gets the chart from the day before their first
+  // logged dose, not two weeks of a flat line at zero.
+  const first = doses.length ? doses[0].atMs : null;
+  const short = first !== null && first - DAY > nowMs - CHART_PAST;
+  const fromMs = short && first !== null ? nowMs - Math.floor((nowMs - (first - DAY)) / CURVE_STEP) * CURVE_STEP : undefined;
+  const points = doses.length ? exposureCurve({ doses, params: pk, intervalH: intervalHours(schedule), nowMs, nextDueMs: next, fromMs }) : [];
   if (points.length < 2) return { kind: 'card', card: 'chart', title, text: NEW.chartEmpty };
-  return { kind: 'card', card: 'chart', title, text: `${REUSED.chartNote}\n\n${REUSED.chartLines}`, svg: chartSvg(points, nowMs, doses.map((d) => d.atMs), tz) };
+  return { kind: 'card', card: 'chart', title, text: `${REUSED.chartNote}\n\n${short ? chartLinesSinceFirst() : REUSED.chartLines}`, svg: chartSvg(points, nowMs, doses.map((d) => d.atMs), tz) };
 }
+
+/** The app's curve: 14 days back, in steps of 3 hours (core/pk.ts, exposureCurve). */
+const CHART_PAST = 14 * DAY;
+const CURVE_STEP = 3 * 3_600_000;
+
+/** The app's note under the chart, with its first sentence ("The last 14 days and the next 7 days.") for a shorter window. */
+export function chartLinesSinceFirst(): string {
+  const cut = REUSED.chartLines.indexOf('. ');
+  return `${CHART_SINCE_FIRST} ${REUSED.chartLines.slice(cut + 2)}`;
+}
+const CHART_SINCE_FIRST = 'From the day before the first dose logged here to 7 days ahead. Only doses logged here are counted.';
+const SINCE_FIRST_WEIGHT = (day: string): string => `Since your first weigh-in (${day})`;
+const SINCE_FIRST_NOTE = 'The change since your first weigh-in is your last weigh-in minus the first one you logged here.';
 
 function weekCard(s: AgentState, nowMs: number, tz: string): CardItem {
   const w = weekNumbers(s, nowMs, tz);
@@ -58,9 +76,13 @@ function weekCard(s: AgentState, nowMs: number, tz: string): CardItem {
     `${REUSED.weeklyDoses}${REUSED.colon}${w.dosesScheduled !== null ? REUSED.weeklyDosesOf(w.dosesLogged, w.dosesScheduled) : w.dosesLogged}`,
     `${REUSED.weeklyWeight}${REUSED.colon}${w.firstWeightKg !== null && w.lastWeightKg !== null ? fmtWeightChange(w.firstWeightKg, w.lastWeightKg, unit, 'en') : REUSED.weeklyNone}`,
     `${REUSED.weeklySymptomDays}${REUSED.colon}${w.symptomDays}`,
-    '',
-    REUSED.weeklyNote,
   ];
+  // The week alone often holds one weigh-in, and then shows no change. The change since the very
+  // first weigh-in is the number people ask about, so it goes under it when that one is older.
+  const weights = s.records.weights.filter((x) => x.occurredAt <= nowMs).sort((a, b) => a.occurredAt - b.occurredAt);
+  const since = weights.length >= 2 && dayKey(weights[0].occurredAt, tz) < w.fromDay ? weights[0] : null;
+  if (since) lines.push(`${SINCE_FIRST_WEIGHT(fmtDay(since.occurredAt, tz, 'en'))}${REUSED.colon}${fmtWeightChange(since.kg, weights[weights.length - 1].kg, unit, 'en')}`);
+  lines.push('', since ? `${REUSED.weeklyNote} ${SINCE_FIRST_NOTE}` : REUSED.weeklyNote);
   return { kind: 'card', card: 'week', title: REUSED.weeklyTitle, text: lines.join('\n') };
 }
 

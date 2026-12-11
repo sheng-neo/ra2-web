@@ -56,7 +56,7 @@ export function initialState(): AgentState {
     discussed: {},
     offered: null,
     alerts: [],
-    proactive: { sent: [], reminderSlotMs: null, day2DoseId: null, escalationAtMs: null },
+    proactive: { sent: [], reminderSlotMs: null, followupSlotMs: null, day2DoseId: null, escalationAtMs: null },
   };
 }
 

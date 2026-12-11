@@ -17,7 +17,8 @@ export function chartSvg(points: CurvePoint[], nowMs: number, doseTimes: number[
   const H = 220;
   const left = 30;
   const right = 12;
-  const top = 38;
+  // Room under the title for the "now" label, wherever "now" falls.
+  const top = 48;
   const bottom = 30;
   const t0 = points[0].tMs;
   const t1 = points[points.length - 1].tMs;

@@ -1,8 +1,9 @@
 /** The cards the page draws: every word and number comes from the records and the app's data. */
 import { describe, expect, it } from 'vitest';
 import { guideOverdose, MED_GUIDES } from '../../../app/src/core/medGuide';
+import { fmtDay } from '../../../app/src/core/tz';
 import { REUSED } from '../templates';
-import { buildCard, doctorSummaryText, WARNING_TITLE, warningCard } from './cards';
+import { buildCard, chartLinesSinceFirst, doctorSummaryText, WARNING_TITLE, warningCard } from './cards';
 import { failureCopy } from './errors';
 import { initialState } from './state';
 import { Agent, answer, DAY, HOUR, MONDAY_10AM, TZ } from './testkit';
@@ -35,6 +36,19 @@ describe('the model only names a card; the page draws it', () => {
     expect(card.text).toContain('It is not a measurement and cannot be used to adjust your dose.');
   });
 
+  it('chart: a new person gets it from the day before their first dose, not two weeks of zero', async () => {
+    const a = await new Agent().setupZepbound();
+    await a.say('done, left stomach', answer({ reply: 'Saved.', actions: [{ type: 'log_dose', amountMg: 2.5, site: 'left stomach' }] }));
+    const doseAt = a.now;
+    a.now += 36 * HOUR;
+    const card = buildCard('chart', a.state, a.now, TZ);
+    expect(card.text).toBe(`${REUSED.chartNote}\n\n${chartLinesSinceFirst()}`);
+    expect(chartLinesSinceFirst()).toMatch(/^From the day before the first dose logged here to 7 days ahead\. Only doses logged here are counted\. The solid line is what has happened\./);
+    expect(REUSED.chartLines.startsWith('The last 14 days and the next 7 days. ')).toBe(true);
+    expect(card.svg).toContain(`>${fmtDay(doseAt - DAY, TZ, 'en')}</text>`);
+    expect(card.svg).not.toContain(`>${fmtDay(a.now - 14 * DAY, TZ, 'en')}</text>`);
+  });
+
   it('chart: says so when there is nothing to draw, or no numbers for the medication', async () => {
     const a = await new Agent().setupZepbound();
     expect(buildCard('chart', a.state, a.now, TZ)).toMatchObject({ text: 'There is no chart yet. It is drawn after you log a dose in mg.' });
@@ -49,7 +63,23 @@ describe('the model only names a card; the page draws it', () => {
     const a = await threeWeeks();
     const card = buildCard('week', a.state, a.now, TZ);
     expect(card.title).toBe('Weekly summary');
-    expect(card.text).toBe(['Tue, Dec 1 to Mon, Dec 7', 'Doses logged: 0 of 0 scheduled', 'Weight change: –', 'Days with a symptom logged: 1', '', REUSED.weeklyNote].join('\n'));
+    // The week holds one weigh-in, so the change since the first one goes under it, with its note.
+    expect(card.text).toBe(
+      [
+        'Tue, Dec 1 to Mon, Dec 7',
+        'Doses logged: 0 of 0 scheduled',
+        'Weight change: –',
+        'Days with a symptom logged: 1',
+        'Since your first weigh-in (Mon, Nov 23): −4.5 lb',
+        '',
+        `${REUSED.weeklyNote} The change since your first weigh-in is your last weigh-in minus the first one you logged here.`,
+      ].join('\n'),
+    );
+    // With no weigh-in before the week, the card is the app's alone.
+    const fresh = await new Agent().setupZepbound();
+    await fresh.say('190', answer({ reply: 'Saved.', actions: [{ type: 'log_weight', value: 190, unit: 'lb' }] }));
+    expect(buildCard('week', fresh.state, fresh.now, TZ).text.endsWith(`\n\n${REUSED.weeklyNote}`)).toBe(true);
+    expect(buildCard('week', fresh.state, fresh.now, TZ).text).not.toContain('Since your first weigh-in');
   });
 
   it('warning signs: the Medication Guide of the person\'s brand, word for word, with the source line', async () => {

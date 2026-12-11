@@ -333,6 +333,8 @@ export const REMINDER_STALE = 12 * HOUR;
 /** Check-ins go out in these hours of the person's day; the weigh-in ask in the morning. */
 export const CHECKIN_HOURS = { from: 10, to: 21 };
 export const WEIGH_IN_HOURS = { from: 8, to: 12 };
+/** After this many messages in a row with no answer, the agent writes first only for a dose reminder. */
+export const UNANSWERED_STOP = 2;
 /** The check-in after a dose increase goes out this many days after it. */
 const ESCALATION_CHECKIN = { fromDay: 4, toDay: 7 };
 
@@ -346,7 +348,7 @@ export interface ProactiveDue {
   /** What to tell the model, in one or two sentences. */
   brief: string;
   /** What to remember once the message has been sent. */
-  mark: Partial<Pick<ProactiveState, 'reminderSlotMs' | 'day2DoseId' | 'escalationAtMs'>>;
+  mark: Partial<Pick<ProactiveState, 'reminderSlotMs' | 'followupSlotMs' | 'day2DoseId' | 'escalationAtMs'>>;
   /** The focus item the message stands for. */
   focus: FocusId;
 }
@@ -388,8 +390,10 @@ function reminderSlot(inp: ProactiveInput): number | null {
 
 /**
  * The one reason, if any, for the agent to write first at this moment: a dose reminder at the
- * dose time, then a day-2 check-in after a weekly shot, then a check-in in the week after a
- * dose increase, then the weekly weigh-in ask. Nothing once the weekly cap is used up.
+ * dose time, then, the day after a weekly reminder with nothing logged, one question whether it
+ * is done, then a day-2 check-in after a weekly shot, then a check-in in the week after a
+ * dose increase, then the weekly weigh-in ask. Nothing once the weekly cap is used up, and
+ * nothing but a reminder while messages go unanswered.
  */
 export function proactiveDue(inp: ProactiveInput): ProactiveDue | null {
   if (inp.medicationSetAtMs === null) return null;
@@ -409,9 +413,33 @@ export function proactiveDue(inp: ProactiveInput): ProactiveDue | null {
     };
   }
   if (capLeft <= 0) return null;
+  // The person does not answer: no second message the same day, and after two in a row, only
+  // the dose reminders until they write again.
+  const heard = inp.proactive.lastHeardMs;
+  if (heard !== undefined) {
+    const unanswered = inp.proactive.sent.filter((p) => p.atMs > heard && p.atMs <= nowMs);
+    if (unanswered.length >= UNANSWERED_STOP || unanswered.some((p) => day(p.atMs, tz) === day(nowMs, tz))) return null;
+  }
   const inCheckinHours = hour >= CHECKIN_HOURS.from && hour < CHECKIN_HOURS.to;
 
   const last = lastDose(inp);
+  // The day after a weekly reminder with nothing logged for it: one light question, whether it
+  // is done and only not logged. Never a second one for the same dose time.
+  const reminded = inp.proactive.reminderSlotMs;
+  if (active && inp.weekly === true && inp.schedule && reminded !== null && inCheckinHours && (inp.proactive.followupSlotMs ?? null) !== reminded) {
+    const from = inp.scheduleSetAtMs ?? inp.medicationSetAtMs ?? reminded;
+    const open = nextDueMs(inp.schedule, last ? last.atMs : null, from, tz) <= reminded;
+    const n = daysBetween(reminded, nowMs, tz);
+    if (open && (n === 1 || n === 2) && !talkedToday(inp, 'dose_due')) {
+      return {
+        reason: 'dose_followup',
+        brief: `The dose time on ${when(reminded, tz)} has passed and nothing is logged for it. Ask, once and lightly, whether they took it and only did not tell you; if they did, you will log it with when and where. Do not tell them to take it, do not say what to do about a missed dose, and do not make them feel bad about it. Do not name the medication or the dose.`,
+        mark: { followupSlotMs: reminded },
+        focus: 'dose_due',
+      };
+    }
+  }
+
   if (active && inp.weekly === true && !inp.oral && last && inCheckinHours && inp.proactive.day2DoseId !== last.id) {
     const n = daysBetween(last.atMs, nowMs, tz);
     if ((n === 2 || n === 3) && !talkedToday(inp, 'post_dose_stomach')) {

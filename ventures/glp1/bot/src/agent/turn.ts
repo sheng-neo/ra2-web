@@ -213,6 +213,7 @@ export async function runUserTurn(state: AgentState, text: string, deps: TurnDep
   const person = text.trim();
   let s = clone(state);
   s.createdAt = s.createdAt ?? nowMs;
+  s.proactive.lastHeardMs = nowMs;
 
   // 1. The danger rules, before anything else.
   const rules = runRules(person, s.profile);
@@ -319,6 +320,8 @@ export function proactiveFallback(reason: ProactiveReason, s: AgentState): strin
   switch (reason) {
     case 'dose_reminder':
       return `${reminderText(medicationOf(s.profile)?.drug.route ?? 'sc', 'en').title}.`;
+    case 'dose_followup':
+      return 'Nothing is logged for your last dose time. If it is done, tell me when, and I will add it.';
     case 'day2_checkin':
       return 'Checking in after your shot. How is your stomach today?';
     case 'escalation_checkin':
@@ -332,8 +335,8 @@ export const stampText = (ms: number, tz: string): string => `${fmtDay(ms, tz, '
 
 /**
  * A message the agent starts, for the one reason the timeline gave. The model words it; the
- * page checks it. A dose reminder that names the medication or a dose is replaced by the app's
- * own reminder text. Actions, danger flags and memory notes of such an answer are ignored:
+ * page checks it. A dose reminder or follow-up that names the medication or a dose is replaced
+ * by fixed text. Actions, danger flags and memory notes of such an answer are ignored:
  * the person has said nothing.
  */
 export async function runProactiveTurn(state: AgentState, at: { atMs: number; due: ProactiveDue }, deps: TurnDeps): Promise<TurnResult> {
@@ -357,7 +360,7 @@ export async function runProactiveTurn(state: AgentState, at: { atMs: number; du
   let reply = firstSentences(checked.out.reply, 2);
   let replaced = false;
   const verdict = checkReply(reply, { allowedMg: allowedMg(s), quotes: ctx.knowledge.quotes });
-  if (!verdict.ok || (at.due.reason === 'dose_reminder' && NAMES_MEDICATION.test(reply))) {
+  if (!verdict.ok || ((at.due.reason === 'dose_reminder' || at.due.reason === 'dose_followup') && NAMES_MEDICATION.test(reply))) {
     reply = proactiveFallback(at.due.reason, s);
     replaced = true;
   }
