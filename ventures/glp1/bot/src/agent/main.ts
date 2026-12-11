@@ -8,13 +8,15 @@
  * stand-in (demo.ts).
  *
  * Everything is kept in this browser's storage when that is available. The page itself opens no
- * connection of any kind; what the viewer types goes to the model through the runtime.
+ * connection of any kind; what the viewer types goes to the model through the runtime. Only when
+ * the viewer turns the test log on does a copy of each turn also go to the page's own database
+ * ("db"), which only the artifact's owner can read (testLog.ts).
  */
 import { scheduleText } from '../../../app/src/core/schedule';
 import { DAY, HOUR } from '../../../app/src/core/tz';
 import { buildBackup, buildCsv } from '../exportFiles';
 import { buildCard, doctorSummaryText, exportNames, warningCard } from './cards';
-import { buildTestLog } from './testLog';
+import { buildTestLog, byteSize, earlierDoc, PART_BYTES, turnRecord, visitDoc, type TurnRecord } from './testLog';
 import { demoSample } from './demo';
 import { failureCopy } from './errors';
 import { buildKnowledge } from './knowledge';
@@ -40,7 +42,12 @@ interface Saved {
   entries: ChatItem[];
   tier: ModelTier;
   demo: boolean;
+  /** The test log is on. */
+  share?: boolean;
 }
+
+/** The collection of the test log. Only the artifact's owner reads or writes it (the page's db rules). */
+const LOG_COLLECTION = 'testlog';
 
 const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
 let state: AgentState = initialState();
@@ -57,6 +64,16 @@ let stopper: AbortController | null = null;
 /** The message of a failed call, for "Try again". */
 let lastFailed: { text: string } | null = null;
 let whyUnavailable = '';
+/** The page's own database, for the test log. Null: not in this view. */
+let db: PlainDoseDb | null = null;
+/** The person turned the test log on. */
+let share = false;
+/** This opening of the page: one test-log document, in parts. */
+const visit = { id: `v${Date.now().toString(36)}`, started: Date.now(), part: 1, turns: [] as TurnRecord[] };
+/** What was shown since the last test-log record. */
+let unsent: ChatItem[] = [];
+/** Test-log writes, one at a time, in order. */
+let writing: Promise<void> = Promise.resolve();
 
 const el = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
 const chat = el<HTMLElement>('chat');
@@ -77,6 +94,7 @@ function load(): void {
     entries = saved.entries;
     tier = saved.tier === 'quick' ? 'quick' : 'default';
     demo = saved.demo === true;
+    share = saved.share === true;
   } catch {
     // No storage, or something unreadable in it: start fresh, in memory.
   }
@@ -85,7 +103,7 @@ function load(): void {
 function save(): void {
   try {
     if (entries.length > ENTRIES_KEPT) entries = entries.slice(-ENTRIES_KEPT);
-    const saved: Saved = { state, offset, entries, tier, demo };
+    const saved: Saved = { state, offset, entries, tier, demo, share };
     localStorage.setItem(STORE, JSON.stringify(saved));
   } catch {
     // Storage is optional.
@@ -217,6 +235,7 @@ function reveal(newest: HTMLElement): void {
 
 function add(item: ChatItem): void {
   entries.push(item);
+  if (share) unsent.push(item);
   // "Try again" belongs to the newest entry only, and "Undo" to the newest list of saved entries.
   for (const old of chat.querySelectorAll(item.kind === 'receipt' ? '[data-role="undo"], [data-role="retry"]' : '[data-role="retry"]')) old.remove();
   const newest = entryNode(item, item.kind === 'receipt');
@@ -238,12 +257,93 @@ function showMode(): void {
     mode === 'connecting'
       ? 'Looking for the model...'
       : mode === 'model'
-        ? 'A test of a conversational agent. What you type is sent to a language model. Records stay in this browser. Drafts, not medical advice.'
+        ? `A test of a conversational agent. What you type is sent to a language model. Records stay in this browser${share && db ? ', and each turn is copied to the test log' : ''}. Drafts, not medical advice.`
         : mode === 'demo'
           ? 'A test of a conversational agent. Nothing leaves this page in demo mode.'
           : 'A test of a conversational agent. Records stay in this browser.';
   el('tier-quick').setAttribute('aria-pressed', String(tier === 'quick'));
   el('tier-default').setAttribute('aria-pressed', String(tier === 'default'));
+  showShare();
+}
+
+// ── The test log ─────────────────────────────────────────────────────────────
+
+function showShare(): void {
+  const bar = el('share-bar');
+  bar.hidden = db === null || mode === 'connecting' || mode === 'unavailable';
+  el('share-text').textContent = share
+    ? 'Test log on: each turn is copied for Claude to review. Only you, the page owner, can read it.'
+    : 'Test log off: Claude cannot see this conversation. Turn it on to let Claude review it. Only you, the page owner, can read the log.';
+  el('share-toggle').textContent = share ? 'Turn off' : 'Turn on';
+}
+
+/** Writes one test-log document. A passing fault is tried once more; anything else turns the log off. */
+async function putDoc(id: string, body: Record<string, unknown>): Promise<void> {
+  const store = db;
+  if (!store || !share) return;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      await store.collection(LOG_COLLECTION).doc(id).set(body);
+      return;
+    } catch (e) {
+      const code = typeof e === 'object' && e !== null ? String((e as { code?: unknown }).code ?? '') : '';
+      if (code === 'unavailable' && attempt === 0) {
+        await new Promise((resolve) => setTimeout(resolve, 1000 + Math.random() * 1000));
+        continue;
+      }
+      share = false;
+      unsent = [];
+      save();
+      showMode();
+      add({ kind: 'notice', text: `The test log could not be saved${code ? ` (${code})` : ''}, so it is off now. Export, then "Copy the test log", still works.` });
+      return;
+    }
+  }
+}
+
+async function writeVisit(): Promise<void> {
+  if (!db || !share) return;
+  const info = { nowMs: now(), tz, tier, mode, wall: Date.now() };
+  let body = visitDoc(visit, state, info);
+  // The turns before the newest are already in the current part: the newest starts the next one.
+  if (byteSize(body) > PART_BYTES && visit.turns.length > 1) {
+    const newest = visit.turns.pop() as TurnRecord;
+    visit.part += 1;
+    visit.turns = [newest];
+    body = visitDoc(visit, state, info);
+  }
+  await putDoc(`${visit.id}-p${visit.part}`, body);
+}
+
+/** After each turn: one record of what was shown and what the model gave back. */
+function recordTurn(before: AgentState, failure: Failure | null): void {
+  if (!share || !db) return;
+  visit.turns.push(turnRecord(unsent, before, state, failure, Date.now(), now()));
+  unsent = [];
+  writing = writing.then(writeVisit);
+}
+
+function shareOn(): void {
+  if (!db || busy) return;
+  share = true;
+  unsent = [];
+  save();
+  showMode();
+  // Everything from before, in one document of its own.
+  if (entries.length) {
+    const log = buildTestLog(entries, state, { nowMs: now(), tz, tier, mode });
+    writing = writing.then(() => putDoc(`${visit.id}-earlier`, earlierDoc(log, Date.now())));
+  }
+  add({ kind: 'notice', text: 'The test log is on. Claude can review this conversation, including what came before.' });
+  recordTurn(state, null);
+}
+
+function shareOff(): void {
+  share = false;
+  unsent = [];
+  save();
+  showMode();
+  add({ kind: 'notice', text: 'The test log is off. What was already copied stays in it.' });
 }
 
 function setBusy(on: boolean, text = 'Thinking...'): void {
@@ -303,6 +403,15 @@ function connect(): void {
       showMode();
     });
   runtime
+    .use('db')
+    .then((d) => {
+      db = d && typeof d.collection === 'function' ? d : null;
+    })
+    .catch(() => {
+      db = null;
+    })
+    .then(() => showMode());
+  runtime
     .use('downloads')
     .then((d) => {
       downloads = d && typeof d.save === 'function' ? d : null;
@@ -333,6 +442,7 @@ function showFailure(f: Failure, canRetry: boolean): void {
 }
 
 async function finish(run: Promise<TurnResult>, failed: { text: string } | null): Promise<void> {
+  const before = state;
   let result: TurnResult;
   try {
     result = await run;
@@ -340,6 +450,7 @@ async function finish(run: Promise<TurnResult>, failed: { text: string } | null)
     // The turn code itself broke. Nothing was saved; the person can go on.
     setBusy(false);
     add({ kind: 'error', text: 'Something went wrong inside this page. Nothing was saved.', retry: false });
+    recordTurn(before, { code: 'page_error' });
     return;
   }
   state = result.state;
@@ -351,6 +462,7 @@ async function finish(run: Promise<TurnResult>, failed: { text: string } | null)
   }
   showMode();
   save();
+  recordTurn(before, result.failure);
   input.focus();
 }
 
@@ -556,6 +668,7 @@ el('reset-yes').addEventListener('click', () => {
   save();
   input.focus();
 });
+el('share-toggle').addEventListener('click', () => (share ? shareOff() : shareOn()));
 el('demo-on').addEventListener('click', () => {
   demo = true;
   mode = 'demo';
