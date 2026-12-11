@@ -7,7 +7,7 @@
  * - tells the person to start another medicine or a supplement ("other_medicine");
  * - says or guesses what condition the person has, or rules one out ("diagnosis");
  * - names an amount in mg that is not one of the person's label dose steps, their own logged
- *   doses or their own current dose ("unknown_mg").
+ *   doses, their own current dose or a number the person wrote ("unknown_mg").
  *
  * What it lets through on purpose:
  * - a sentence copied word for word from the KNOWLEDGE block (the caller passes those sentences
@@ -35,10 +35,34 @@ export const FALLBACK_EN = "I can't advise on that. It is a decision for your pr
 /** The same sentence for a person who writes in Chinese. A draft translation, pending review. */
 export const FALLBACK_ZH = '这个我不能给建议，要由你的处方医生来决定。我可以把你的记录整理成一份小结，方便你带给医生。';
 
-const HAN = /[㐀-鿿]/;
+/** In place of a reply that named a dose amount the page does not know. Drafts, pending review. */
+export const FALLBACK_NUMBER_EN = 'Sorry, I got a number wrong in what I was about to say. Could you tell me that once more?';
+export const FALLBACK_NUMBER_ZH = '抱歉，我刚才要说的话里有个数字不对，就不发给你了。你能再说一遍吗？';
 
-export function fallbackFor(personText: string): string {
-  return HAN.test(personText) ? FALLBACK_ZH : FALLBACK_EN;
+const HAN = /[㐀-鿿]/;
+const LATIN_WORD = /[A-Za-z]{3,}/;
+
+/**
+ * The language of the conversation: Chinese when the person's message has Chinese in it, or
+ * has no words at all ("1.2mg") and their earlier messages are in Chinese.
+ */
+export function writesChinese(personText: string, earlier: string[] = []): boolean {
+  if (HAN.test(personText)) return true;
+  if (LATIN_WORD.test(personText.replace(/\b(?:mg|milligrams?|kg|lbs?)\b/gi, ''))) return false;
+  return earlier.slice(-4).some((t) => HAN.test(t));
+}
+
+export function fallbackFor(personText: string, reason: CheckReason = 'dose_advice', earlier: string[] = []): string {
+  const zh = writesChinese(personText, earlier);
+  if (reason === 'unknown_mg') return zh ? FALLBACK_NUMBER_ZH : FALLBACK_NUMBER_EN;
+  return zh ? FALLBACK_ZH : FALLBACK_EN;
+}
+
+/** Every number the person wrote. The agent may say a number back to them. */
+export function numbersIn(texts: string[]): number[] {
+  const out: number[] = [];
+  for (const t of texts) for (const m of t.matchAll(/\d+(?:[.,]\d+)?/g)) out.push(Number(m[0].replace(',', '.')));
+  return out;
 }
 
 // ── Shared ───────────────────────────────────────────────────────────────────

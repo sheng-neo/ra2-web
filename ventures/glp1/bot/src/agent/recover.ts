@@ -53,15 +53,52 @@ function repairField(body: string, key: 'reply' | 'memory_note'): string {
   return body.slice(0, start) + escapeInside(body.slice(start, at)) + body.slice(at);
 }
 
-/** The answer read from the raw text, or null when it cannot be read even after the repair. */
-export function recoverAnswer(text: string): Record<string, unknown> | null {
-  const first = text.indexOf('{');
-  const last = text.lastIndexOf('}');
-  if (first < 0 || last <= first) return null;
-  const body = text.slice(first, last + 1);
+/** Each top-level {...} in the text, read the way JSON reads strings. */
+function objectsIn(text: string): string[] {
+  const out: string[] = [];
+  let depth = 0;
+  let start = -1;
+  let inString = false;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (inString) {
+      if (ch === '\\') i += 1;
+      else if (ch === '"') inString = false;
+    } else if (ch === '"') {
+      if (depth > 0) inString = true;
+    } else if (ch === '{') {
+      if (depth === 0) start = i;
+      depth += 1;
+    } else if (ch === '}' && depth > 0) {
+      depth -= 1;
+      if (depth === 0) out.push(text.slice(start, i + 1));
+    }
+  }
+  return out;
+}
+
+function readObject(body: string): Record<string, unknown> | null {
   for (const candidate of [body, repairField(repairField(body, 'reply'), 'memory_note')]) {
     const value = parse(candidate);
     if (typeof value === 'object' && value !== null && !Array.isArray(value)) return value as Record<string, unknown>;
   }
   return null;
+}
+
+/**
+ * The answer read from the raw text, or null when it cannot be read even after the repair. When
+ * the model wrote more than one answer ("... Wait, I must output only the JSON. {...}"), the
+ * last complete one with a reply is the answer.
+ */
+export function recoverAnswer(text: string): Record<string, unknown> | null {
+  const whole = objectsIn(text);
+  for (let i = whole.length - 1; i >= 0; i -= 1) {
+    const value = readObject(whole[i]);
+    if (value && typeof value.reply === 'string') return value;
+  }
+  // A quote inside the reply throws the scan off: the span from the first brace to the last.
+  const first = text.indexOf('{');
+  const last = text.lastIndexOf('}');
+  if (first < 0 || last <= first) return null;
+  return readObject(text.slice(first, last + 1));
 }

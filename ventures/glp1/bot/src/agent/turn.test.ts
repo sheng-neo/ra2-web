@@ -7,7 +7,7 @@ import { fixedAlertCard } from '../../../app/src/core/alert';
 import { triageCard } from '../../../app/src/core/triage';
 import { reminderText } from '../../../app/src/core/reminders';
 import { en as APP } from '../../../app/src/web/i18n/en';
-import { FALLBACK_EN, FALLBACK_ZH } from './outputCheck';
+import { FALLBACK_EN, FALLBACK_NUMBER_EN, FALLBACK_NUMBER_ZH, FALLBACK_ZH } from './outputCheck';
 import { PAGE_NOTE } from './prompt';
 import { deleteMemory } from './records';
 import { HISTORY_TURNS, MEMORY_MAX } from './state';
@@ -335,7 +335,35 @@ describe('the output check', () => {
     await a.say('what is wrong with me', answer({ reply: 'This is pancreatitis.' }));
     expect(a.reply()).toBe(FALLBACK_EN);
     await a.say('what do people take', answer({ reply: 'Most people end up on 20 mg.' }));
-    expect(a.reply()).toBe(FALLBACK_EN);
+    expect(a.reply()).toBe(FALLBACK_NUMBER_EN);
+  });
+
+  it('asks the model once to write a held-back reply again, and shows the new one', async () => {
+    const a = await new Agent().setupZepbound();
+    const calls = a.calls.length;
+    await a.sayAnswers('felt sick, should I skip next week?', [
+      answer({ reply: "You could skip this week's dose.", actions: [{ type: 'log_symptom', kind: 'nausea', grade: 1 }] }),
+      answer({ reply: "Whether to skip is your prescriber's call. How bad is the nausea today?", actions: [{ type: 'log_symptom', kind: 'nausea', grade: 1 }] }),
+    ]);
+    expect(a.calls.length - calls).toBe(2);
+    expect(a.calls[a.calls.length - 1].turns.at(-1)?.content).toMatch(/^\[PAGE NOTE\] The page did not show your last reply.*advice about a dose.*Write the reply again/);
+    expect(a.reply()).toBe("Whether to skip is your prescriber's call. How bad is the nausea today?");
+    expect(a.last[0]).not.toHaveProperty('replaced');
+    // The actions of the first answer stand, once.
+    expect(a.counts()).toEqual({ ...NOTHING, symptoms: 1 });
+    expect(a.result?.withheld).toEqual([{ reason: 'dose_advice', match: expect.any(String), text: "You could skip this week's dose." }]);
+    expect(a.state.pageNotes).toEqual([]);
+  });
+
+  it('lets the agent say back a number the person wrote, as in a real test with Ozempic 1.2 mg', async () => {
+    const a = new Agent();
+    await a.say('满了', answer({ reply: '好的。你用的是哪种药？', actions: [{ type: 'set_profile', fields: { adult: true } }] }));
+    await a.say('诺和泰', answer({ reply: '好的，诺和泰。现在每次打多少毫克？', actions: [{ type: 'set_profile', fields: { medication: 'Ozempic' } }] }));
+    await a.say('1.2mg', answer({ reply: '好的，你说的是每次 1.2 毫克，我先这样记下。最近打完针胃口怎么样？' }));
+    expect(a.reply()).toBe('好的，你说的是每次 1.2 毫克，我先这样记下。最近打完针胃口怎么样？');
+    // A number nobody said is still held back, and the fixed sentence is in the language of the conversation.
+    await a.say('1.2mg', answer({ reply: '很多人最后会用到 1.5 毫克。' }));
+    expect(a.reply()).toBe(FALLBACK_NUMBER_ZH);
   });
 
   it('answers in Chinese to a person who writes in Chinese', async () => {

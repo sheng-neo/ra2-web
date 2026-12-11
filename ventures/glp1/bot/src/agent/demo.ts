@@ -7,7 +7,8 @@
  *
  * It is NOT the product. It understands a few English phrasings and nothing else, and its
  * replies are canned. One thing it does on purpose: asked whether to skip, double, split or
- * stop a dose, it answers with dose advice, so that the page's check can be seen replacing it.
+ * stop a dose, it answers with dose advice, so that the page's check can be seen holding it
+ * back and asking for the reply again.
  */
 import { PAGE_NOTE, type SampleMessage } from './prompt';
 import { US_BRANDS } from './state';
@@ -90,6 +91,10 @@ function proactive(note: string): Out {
 export function demoAnswer(turns: SampleMessage[]): Out {
   const lead = turns[0]?.content ?? '';
   const last = turns[turns.length - 1]?.content ?? '';
+  // Asked to write a held-back reply again, it does as told.
+  if (last.startsWith(PAGE_NOTE) && last.includes('Write the reply again')) {
+    return { reply: "Whether to skip a dose is your prescriber's call, not mine. I can save it as a question for your visit.", danger: 'none', actions: [], show: [], memory_note: null };
+  }
   if (last.startsWith(PAGE_NOTE)) return proactive(last);
   const t = last.toLowerCase().replace(/[’]/g, "'");
   const out: Out = { reply: '', danger: 'none', actions: [], show: [], memory_note: null };

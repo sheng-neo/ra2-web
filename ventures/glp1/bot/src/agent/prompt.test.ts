@@ -40,14 +40,16 @@ describe('the standing instructions', () => {
       'at most two sentences',
       'Do not guess at a cause, do not coach, do not ask logging questions.',
       'When you are unsure, set it.',
-      'Setup happens in conversation, not as a form.',
-      'Start with whether the person is 18 or over.',
+      'Setup is not an interview.',
+      'Lead the conversation',
+      'ask once, lightly, whether they are 18 or over',
       'say that this service is for adults, and stop',
       'Never invent a profile fact the person did not give.',
       'Only log what the person says happened to them.',
       "Never log from a question, a plan, a negation or someone else's experience.",
-      'When a number is ambiguous, ask.',
-      'Exactly this JSON object and nothing else',
+      'Never hold an entry back because a number looks unusual to you',
+      'Ask before saving only when you cannot tell what they meant.',
+      'Exactly this JSON object, written once',
       '{"reply": string, "danger": "none" | "contact_doctor" | "emergency" | "crisis", "actions": [ ... ], "show": [ ... ], "memory_note": string | null}',
     ]) {
       expect(INSTRUCTIONS, phrase).toContain(phrase);
@@ -63,7 +65,7 @@ describe('the standing instructions', () => {
 
   it('are plain text of a size that leaves room for the conversation', () => {
     expect(INSTRUCTIONS.length).toBeGreaterThan(4000);
-    expect(INSTRUCTIONS.length).toBeLessThan(9000);
+    expect(INSTRUCTIONS.length).toBeLessThan(10000);
     expect(INSTRUCTIONS).not.toMatch(/[㐀-鿿]/);
   });
 });

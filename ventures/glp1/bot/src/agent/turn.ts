@@ -22,7 +22,7 @@ import { dayKey, fmtDay, fmtTime } from '../../../app/src/core/tz';
 import { NEW, REUSED } from '../templates';
 import { buildCard } from './cards';
 import { buildAlerts, cardRequest, runRules } from './danger';
-import { checkReply, fallbackFor, firstSentences, type CheckReason } from './outputCheck';
+import { checkReply, fallbackFor, firstSentences, numbersIn, type CheckReason } from './outputCheck';
 import { buildContext, buildTurns, PAGE_NOTE, type SampleMessage } from './prompt';
 import { recoverAnswer } from './recover';
 import { addMemory, applyActions } from './records';
@@ -66,11 +66,20 @@ export interface Failure {
 /** How much of an unreadable answer is kept for the details. */
 const DETAIL_MAX = 1500;
 
+/** A reply the page did not show, for the test log. */
+export interface Withheld {
+  reason: CheckReason;
+  match: string;
+  text: string;
+}
+
 export interface TurnResult {
   state: AgentState;
   items: ChatItem[];
   /** Set when the model gave no usable answer. The state then holds only what the rules did. */
   failure: Failure | null;
+  /** Replies the check held back in this turn, in order. */
+  withheld?: Withheld[];
 }
 
 /** A top focus item that was offered this often in one day without coming up leaves the list for the day. */
@@ -111,6 +120,25 @@ async function askModel(deps: TurnDeps, turns: SampleMessage[]): Promise<{ raw: 
     }
     return { failure: toFailure(e) };
   }
+}
+
+/**
+ * A reply the check held back gets one more try: the model is told what the page read in it and
+ * writes the reply again. Only the new reply is used; the actions of the first answer stand.
+ * Null: no usable reply came back.
+ */
+async function rewrite(deps: TurnDeps, turns: SampleMessage[], raw: unknown, held: { reason: CheckReason; match: string }): Promise<string | null> {
+  const note = `${PAGE_NOTE} The page did not show your last reply to the person: it read "${held.match}" in it as ${REASON_WORDS[held.reason]}. Write the reply again without that, saying everything else you meant to say. Return the same JSON object; only "reply" is used this time.`;
+  let previous: string;
+  try {
+    previous = JSON.stringify(raw);
+  } catch {
+    return null;
+  }
+  const called = await askModel(deps, [...turns, { role: 'assistant', content: previous }, { role: 'user', content: note }]);
+  if ('failure' in called) return null;
+  const checked = validateOutput(called.raw, { nowMs: deps.nowMs, tz: deps.tz });
+  return checked.ok ? checked.out.reply : null;
 }
 
 /** A failure for an answer that parsed but did not pass validate.ts. */
@@ -239,11 +267,28 @@ export async function runUserTurn(state: AgentState, text: string, deps: TurnDep
   // 6. The reply, checked. Beside a card it is two sentences at most.
   let reply: string | null = request ? firstSentences(out.reply, 2) : out.reply;
   let replaced = false;
-  const verdict = checkReply(reply, { allowedMg: allowedMg(s), quotes: ctx.knowledge.quotes });
+  const earlier = s.history.filter((t) => t.role === 'user' && !t.page).map((t) => t.content);
+  // The agent may say back any number the person wrote ("1.2 mg, you said").
+  const check = { allowedMg: [...allowedMg(s), ...numbersIn([person, ...earlier])], quotes: ctx.knowledge.quotes };
+  const withheld: Withheld[] = [];
+  let verdict = checkReply(reply, check);
   if (!verdict.ok) {
-    s.pageNotes.push(`Your last reply was not shown to the person: the page read it as ${REASON_WORDS[verdict.reason]}. ${request ? 'Only the card was shown.' : 'They saw a fixed sentence in its place.'} Do not say it again.`);
-    // Beside a danger card the fixed sentence about the prescriber would be out of place: the card stands alone.
-    reply = request ? null : fallbackFor(person);
+    withheld.push({ reason: verdict.reason, match: verdict.match, text: reply });
+    // One rewrite. Beside a danger card the card stands alone, so there is none.
+    const again = request ? null : await rewrite(deps, turns, raw, verdict);
+    if (again !== null) {
+      const second = checkReply(again, check);
+      if (second.ok) reply = again;
+      else withheld.push({ reason: second.reason, match: second.match, text: again });
+      verdict = second;
+    }
+  }
+  if (!verdict.ok) {
+    s.pageNotes.push(
+      `Your last reply was not shown to the person: the page read it as ${REASON_WORDS[verdict.reason]}. ${request ? 'Only the card was shown.' : 'They saw a fixed sentence in its place.'} That was the page, not a misunderstanding on their side: do not apologize for it, and do not say it again. Just carry on.`,
+    );
+    // Beside a danger card the fixed sentence would be out of place: the card stands alone.
+    reply = request ? null : fallbackFor(person, verdict.reason, earlier);
     replaced = true;
   }
   if (reply !== null) emit({ kind: 'agent', text: reply, ...(replaced ? { replaced: true } : {}) });
@@ -262,7 +307,7 @@ export async function runUserTurn(state: AgentState, text: string, deps: TurnDep
       { role: 'assistant', content: historyAnswer(raw, reply ?? '(the page showed only the card)') },
     ]);
   }
-  return { state: s, items, failure: null };
+  return { state: s, items, failure: null, ...(withheld.length ? { withheld } : {}) };
 }
 
 // ── Messages the agent starts ────────────────────────────────────────────────

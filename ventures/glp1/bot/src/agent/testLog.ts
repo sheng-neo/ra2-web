@@ -97,13 +97,15 @@ export interface TurnRecord {
   failure: { code: string; reason?: string; detail?: string } | null;
   /** Notes waiting for the model's next turn. */
   pageNotes: string[];
+  /** Replies the page held back in this turn, with what it read in them. */
+  withheld?: { reason: string; match: string; text: string }[];
 }
 
-export function turnRecord(seen: ChatItem[], before: AgentState, after: AgentState, failure: TurnRecord['failure'], wall: number, clock: number): TurnRecord {
+export function turnRecord(seen: ChatItem[], before: AgentState, after: AgentState, failure: TurnRecord['failure'], wall: number, clock: number, withheld?: TurnRecord['withheld']): TurnRecord {
   const last = after.history[after.history.length - 1];
   const prev = before.history[before.history.length - 1];
   const fresh = !failure && last && last.role === 'assistant' && JSON.stringify(last) !== JSON.stringify(prev);
-  return { wall, clock, lines: seen.map(line), model: fresh ? last.content : null, failure, pageNotes: [...after.pageNotes] };
+  return { wall, clock, lines: seen.map(line), model: fresh ? last.content : null, failure, pageNotes: [...after.pageNotes], ...(withheld?.length ? { withheld } : {}) };
 }
 
 export function visitDoc(visit: { started: number; part: number; turns: TurnRecord[] }, s: AgentState, info: TestLogInfo & { wall: number }): Record<string, unknown> {

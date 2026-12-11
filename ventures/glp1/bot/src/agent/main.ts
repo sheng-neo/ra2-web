@@ -316,9 +316,9 @@ async function writeVisit(): Promise<void> {
 }
 
 /** After each turn: one record of what was shown and what the model gave back. */
-function recordTurn(before: AgentState, failure: Failure | null): void {
+function recordTurn(before: AgentState, failure: Failure | null, withheld?: TurnResult['withheld']): void {
   if (!share || !db) return;
-  visit.turns.push(turnRecord(unsent, before, state, failure, Date.now(), now()));
+  visit.turns.push(turnRecord(unsent, before, state, failure, Date.now(), now(), withheld));
   unsent = [];
   writing = writing.then(writeVisit);
 }
@@ -462,7 +462,7 @@ async function finish(run: Promise<TurnResult>, failed: { text: string } | null)
   }
   showMode();
   save();
-  recordTurn(before, result.failure);
+  recordTurn(before, result.failure, result.withheld);
   input.focus();
 }
 

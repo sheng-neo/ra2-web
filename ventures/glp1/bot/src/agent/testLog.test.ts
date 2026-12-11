@@ -41,6 +41,8 @@ describe('the shared test log', () => {
     const failed = turnRecord([], before, a.state, { code: 'invalid_json', detail: 'raw' }, 5, 6);
     expect(failed.model).toBeNull();
     expect(failed.failure).toEqual({ code: 'invalid_json', detail: 'raw' });
+    const held = turnRecord([], before, a.state, null, 7, 8, [{ reason: 'unknown_mg', match: '1.5 mg', text: 'Most go to 1.5 mg.' }]);
+    expect(held.withheld).toEqual([{ reason: 'unknown_mg', match: '1.5 mg', text: 'Most go to 1.5 mg.' }]);
   });
 
   it('a visit document holds the profile, the notes and the turns', async () => {

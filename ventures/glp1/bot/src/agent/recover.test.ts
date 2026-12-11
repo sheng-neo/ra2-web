@@ -22,6 +22,15 @@ describe('recoverAnswer', () => {
     expect(recoverAnswer('{"danger": "none", "reply": "He said "ok" and \\"fine\\""}')).toEqual({ danger: 'none', reply: 'He said "ok" and "fine"' });
   });
 
+  it('takes the last answer when the model wrote it more than once, as it did in a real test', () => {
+    const one = '{"reply":"好的，我先按 1 毫克记下。","danger":"none","actions":[],"show":[],"memory_note":null}';
+    const two = '{"reply":"好的，我先按 1 毫克记在你的资料里。你一般每周哪一天打？","danger":"none","actions":[{"type":"set_profile","fields":{"doseMg":1}}],"show":[],"memory_note":null}';
+    const raw = `好的，我先按 1 毫克记下。\n\n${one}\n\nWait — I must output only the JSON.\n\n${two}`;
+    expect(recoverAnswer(raw)).toEqual(JSON.parse(two));
+    // A brace inside a reply string does not end the object.
+    expect(recoverAnswer('x {"reply":"a } b","danger":"none"} y')).toEqual({ reply: 'a } b', danger: 'none' });
+  });
+
   it('gives up on anything else', () => {
     expect(recoverAnswer('')).toBeNull();
     expect(recoverAnswer('I cannot help with that.')).toBeNull();

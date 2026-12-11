@@ -49,6 +49,16 @@ export class Agent {
     };
   }
 
+  /** The person writes; the model gives these answers in turn, one per call (the last one again if asked more often). */
+  async sayAnswers(text: string, replies: unknown[]): Promise<ChatItem[]> {
+    let n = 0;
+    const sample: SampleJson = (turns, options) => {
+      this.calls.push({ turns, options });
+      return Promise.resolve(replies[Math.min(n++, replies.length - 1)]);
+    };
+    return this.take(await runUserTurn(this.state, text, { sample, nowMs: this.now, tz: TZ, tier: this.tier }));
+  }
+
   /** The person writes and the runtime could not parse the model's answer: `text` is what the model wrote. */
   async sayUnparsed(text: string, written: string): Promise<ChatItem[]> {
     const fail = { code: 'invalid_json', message: 'no JSON value could be parsed from the reply', text: written };

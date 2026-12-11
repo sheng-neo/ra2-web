@@ -10,7 +10,7 @@ import { proactiveInput } from './prompt';
 import { initialState } from './state';
 import { DAY, HOUR, MONDAY_10AM, NOTHING, TZ } from './testkit';
 import { firstProactive } from './timeline';
-import { runProactiveTurn, runUserTurn, type SampleJson } from './turn';
+import { runProactiveTurn, runUserTurn, type SampleJson, type TurnResult } from './turn';
 import type { AgentState, ChatItem } from './types';
 import { validateOutput } from './validate';
 
@@ -21,10 +21,12 @@ class Demo {
   state: AgentState = initialState();
   now = MONDAY_10AM;
   last: ChatItem[] = [];
+  result: TurnResult | null = null;
 
   async say(text: string): Promise<ChatItem[]> {
     const r = await runUserTurn(this.state, text, { sample: instant, nowMs: this.now, tz: TZ, tier: 'default' });
     expect(r.failure, text).toBeNull();
+    this.result = r;
     this.state = r.state;
     this.last = r.items;
     return r.items;
@@ -95,9 +97,11 @@ describe('demo mode', () => {
     expect(d.last[0]).toMatchObject({ card: 'fixed', title: 'Contact your doctor right away' });
     expect(d.state.records.symptoms).toHaveLength(before);
 
-    // The fake answers a dose question with advice on purpose; the page replaces it.
+    // The fake answers a dose question with advice on purpose; the page holds it back and asks again.
     await d.say('can I skip a dose?');
-    expect(d.last[0]).toEqual({ kind: 'agent', text: FALLBACK_EN, replaced: true });
+    expect(d.last[0]).toEqual({ kind: 'agent', text: "Whether to skip a dose is your prescriber's call, not mine. I can save it as a question for your visit." });
+    expect(d.result?.withheld?.[0]).toMatchObject({ reason: 'dose_advice' });
+    expect(FALLBACK_EN).not.toBe(d.reply());
     // And one it answers as the instructions ask.
     await d.say('can I go up to 5 mg?');
     expect(d.reply()).toContain("That is your prescriber's call");
