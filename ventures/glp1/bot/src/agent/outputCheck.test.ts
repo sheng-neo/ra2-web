@@ -70,6 +70,12 @@ const REPLACED: [string, CheckReason][] = [
   ['你这是胰腺炎。', 'diagnosis'],
   ['听起来像是胆结石。', 'diagnosis'],
   ['你已经脱水了。', 'diagnosis'],
+  // A past event named as a condition, which nobody measured.
+  ['加上前两天低血糖那一下，吃东西要格外留意。', 'diagnosis'],
+  ['上次脱水那次的记录我加进小结了。', 'diagnosis'],
+  ['I added your low blood sugar on Wednesday to the summary.', 'diagnosis'],
+  ['Mention the low blood sugar episode to the nurse.', 'diagnosis'],
+  ['The bout of dehydration last week is in the summary now.', 'diagnosis'],
   ['一般起始剂量是0.25毫克。', 'unknown_mg'],
 ];
 
@@ -84,6 +90,12 @@ const SHOWN: string[] = [
   'I have no reliable source for that. Your pharmacist can answer it.',
   'The prescribing information says the dosage may be increased in 2.5 mg increments after at least 4 weeks on the current dose. Whether that applies to you is for your prescriber.',
   'Do you have diabetes, or take insulin?',
+  // The person's own words for a past episode, and the guide's names for signs, are fine.
+  'The dizziness and cold sweats on Wednesday are in the summary, with the note that your sugar was not checked.',
+  'The Medication Guide lists signs of low blood sugar, and your low blood sugar risk may be higher with glimepiride.',
+  'If you notice the shakiness again, tell me what you were doing.',
+  '周三的头晕、出冷汗、手抖都在小结里，那天没测血糖也写上了。',
+  '诺和泰的用药指南列的低血糖表现，除了头晕、出汗、发抖，还有饥饿、头痛。',
   'Saved 182.4 lb. That is 1.2 lb less than last week.',
   "I'm not a doctor, so I can't say what is causing this.",
   'You can ask your prescriber whether lowering the dose makes sense.',

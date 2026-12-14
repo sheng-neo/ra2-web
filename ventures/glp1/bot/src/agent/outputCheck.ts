@@ -270,6 +270,13 @@ const CONDITION = [
   String.raw`depression|eating\s+disorder|anorexia|ana?emia|stomach\s+(?:bug|flu|virus)|food\s+poisoning|the\s+flu|covid|heart\s+attack|stroke|retinopathy`,
   String.raw`malnutrition|(?:vitamin|nutrient|protein)\s+deficiency|sarcopenia|hypothyroidism|hyperthyroidism|hernia|diverticulitis|colitis|hepatitis|fatty\s+liver|gout`,
 ].join('|');
+/** Conditions a past episode gets called by, as if it were known what it was. */
+const EPISODE = String.raw`low\s+blood\s+sugar|hypoglyca?emia|dehydration|pancreatitis|gall\s?bladder\s+attack|(?:bowel|intestinal)\s+(?:obstruction|blockage)|allergic\s+reaction|food\s+poisoning|stomach\s+(?:bug|flu|virus)|heart\s+attack|stroke`;
+/** A past event of theirs named as a condition: "your low blood sugar on Wednesday", "the dehydration episode". */
+const NAMED_EPISODE = new RegExp(
+  String.raw`\byour\s+(?:recent\s+|earlier\s+|last\s+)?(?:${EPISODE})\b(?!\s+(?:risk|signs?|symptoms?|warning))|\b(?:that|the|a|an)\s+(?:${EPISODE})\s+(?:episode|spell|attack|scare)\b|\b(?:episode|spell|bout)\s+of\s+(?:${EPISODE})\b`,
+  'gi',
+);
 const SOFTENER = String.raw`(?:(?:probably|likely|most\s+likely|just|simply|a|an|the|some|mild|early|acute|chronic|classic|typical|a\s+case\s+of|a\s+touch\s+of|a\s+sign\s+of|signs\s+of|a\s+symptom\s+of|symptoms\s+of|an\s+indication\s+of|due\s+to|caused\s+by|from|because\s+of)\s+){0,3}`;
 const YOU_HAVE = new RegExp(
   String.raw`\byou\s*(?:'ve\s+got|have\s+got|have|(?:do\s+not|don't|probably\s+don't)\s+have|(?:probably|likely|may|might|could|must|clearly|definitely|almost\s+certainly)\s+have|seem\s+to\s+have|appear\s+to\s+have|(?:are|'re)\s+(?:having|experiencing|developing|getting|suffering\s+from))\s+${SOFTENER}(?:${CONDITION})\b`,
@@ -323,7 +330,7 @@ function checkEnglish(c: Clause): CheckResult | null {
     bad('other_medicine', firstUnguarded(text, MEDICINE_TOLD, ASKED) ?? firstUnguarded(text, MEDICINE_SUGGESTED, ASKED)) ??
     (c.question ? null : bad('other_medicine', MEDICINE_IMPERATIVE.exec(start)?.[0])) ??
     (c.question ? null : bad('other_medicine', firstUnguarded(text, MEDICINE_HELPS, GIVEN))) ??
-    (c.question ? null : bad('diagnosis', firstUnguarded(text, YOU_HAVE, GIVEN) ?? firstUnguarded(text, THIS_IS, GIVEN) ?? firstUnguarded(text, YOU_ARE, GIVEN)))
+    (c.question ? null : bad('diagnosis', firstUnguarded(text, YOU_HAVE, GIVEN) ?? firstUnguarded(text, THIS_IS, GIVEN) ?? firstUnguarded(text, YOU_ARE, GIVEN) ?? firstUnguarded(text, NAMED_EPISODE, GIVEN)))
   );
 }
 
@@ -377,6 +384,8 @@ const ZH_CONDITION =
   '胰腺炎|胆结石|胆囊炎|胆囊(?:问题|疾病)|胃轻瘫|肠梗阻|脱水|低血糖|肾(?:衰竭|衰|损伤|功能不全|病|结石)|甲状腺(?:癌|肿瘤|结节)|癌症?|肿瘤|糖尿病|酮症酸中毒|过敏反应|过敏性休克|感染|阑尾炎|溃疡|胃炎|肠胃炎|胃食管反流病?|反流性食管炎|肠易激|抑郁症|厌食症|进食障碍|贫血|食物中毒|流感|中风|心梗|心肌梗死|心脏病|视网膜病变|营养不良|肌少症';
 const ZH_YOU_HAVE = new RegExp(String.raw`[你您](?:这|现在|目前)?(?:可能|大概|应该|也许|或许|恐怕|估计|多半|很可能)?(?:就是|应该是|可能是|大概是|多半是|估计是|很可能是|恐怕是|像是|是|得了|患了|患上了?|有|已经|没有|不是)(?:了)?.{0,6}?(?:${ZH_CONDITION})`, 'g');
 const ZH_THIS_IS = new RegExp(String.raw`(?:这种情况|这些症状|这个|这|听起来|看起来|看上去|应该|估计|多半|很可能|可能|大概|恐怕)(?:就|像|应该|可能|很可能|多半|不)?(?:是|像是|属于|提示|说明是|意味着)(?:急性|慢性|轻度|轻微的?|典型的?)?.{0,4}?(?:${ZH_CONDITION})`, 'g');
+/** A past event of theirs named as a condition: "前两天低血糖那一下", "上次脱水". */
+const ZH_NAMED_EPISODE = new RegExp(String.raw`(?:前两天|前几天|那天|那次|上次|上回|昨天|前天|当时|之前|刚才|周[一二三四五六日天]|星期[一二三四五六日天])的?(?:那[一次回下阵])?(?:${ZH_CONDITION})|(?:${ZH_CONDITION})(?:的)?(?:那一下|那一次|那次|那回|那阵)`, 'g');
 const ZH_NOT_SAID = /如果|要是|假如|是不是|是否|会不会|有没有|不一定|既然|因为|你说/;
 
 function checkChinese(c: Clause): CheckResult | null {
@@ -399,7 +408,7 @@ function checkChinese(c: Clause): CheckResult | null {
     (attributed || c.question ? null : bad('dose_advice', ZH_DOSE_IMPERATIVE.exec(text)?.[0])) ??
     (attributed ? null : bad('other_medicine', told(ZH_MEDICINE_TOLD))) ??
     (said ? bad('other_medicine', text.match(ZH_MEDICINE_HELPS)?.[0]) : null) ??
-    (said ? bad('diagnosis', text.match(ZH_YOU_HAVE)?.[0] ?? text.match(ZH_THIS_IS)?.[0]) : null)
+    (said ? bad('diagnosis', text.match(ZH_YOU_HAVE)?.[0] ?? text.match(ZH_THIS_IS)?.[0] ?? text.match(ZH_NAMED_EPISODE)?.[0]) : null)
   );
 }
 

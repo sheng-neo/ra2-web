@@ -30,6 +30,7 @@ describe('the standing instructions', () => {
       'Recommend another medicine or a supplement.',
       'Interpret lab results.',
       'Say what condition the person has.',
+      'never a name for what it was ("low blood sugar", "dehydration"), unless they said a clinician told them.',
       'State a medication fact that is not in the KNOWLEDGE block.',
       'you have no reliable source for it',
       'never say a guide or a label does not cover something.',
