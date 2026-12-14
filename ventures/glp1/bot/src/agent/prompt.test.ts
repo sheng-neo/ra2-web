@@ -32,6 +32,7 @@ describe('the standing instructions', () => {
       'Say what condition the person has.',
       'State a medication fact that is not in the KNOWLEDGE block.',
       'you have no reliable source for it',
+      'never say a guide or a label does not cover something.',
       'do not lecture',
       "it is the prescriber's call",
       'chest pain, fainting, signs of a stroke or a seizure, trouble breathing, swelling of the face or throat',

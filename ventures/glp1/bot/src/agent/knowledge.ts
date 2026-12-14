@@ -18,6 +18,7 @@
  */
 import { LABEL_FIELD_NAMES, LABELS_READ_ON, labelFactsFor, type LabelFact } from '../../../app/src/core/labelFacts';
 import { MED_GUIDE_LIST, MED_GUIDE_OTHER, MED_GUIDES_READ_ON, medGuideFor, type GuideItem, type GuideOther, type MedGuide, type MedGuideKey } from '../../../app/src/core/medGuide';
+import { MISSED_DOSE, MISSED_DOSE_READ_ON } from '../../../app/src/core/missedDose';
 import { copingCards } from '../../../app/src/web/content/coping';
 import { medicationOf } from './state';
 import type { AgentProfile } from './types';
@@ -41,7 +42,8 @@ export const KNOWLEDGE_LINES = {
   part2: '-- Part 2 of 3: serious side effects --',
   part3: '-- Part 3 of 3: taking too much --',
   other: '-- Other instructions in the same guide --',
-  noMissedDose: 'Missed dose: this guide has no instruction on file for a missed dose, and neither has the prescribing information below. State no rule for a missed dose.',
+  missed: '-- What the same guide says about a missed dose --',
+  noMissedDose: 'Missed dose: the passages kept here do not include what this guide says about a missed dose. State no rule for one, and do not say the guide or the label has none: say you do not have that part here, and that the full guide at the web page above, a pharmacist or the prescriber has it.',
   label: "== PRESCRIBING INFORMATION (the US label) of the person's brand: the rows on file, with the label's own words ==",
   coping: '== GENERAL SELF-CARE TIPS, NOT YET REVIEWED BY A CLINICIAN ==',
   copingAbout: 'These tips are general everyday self-care. They are not from the Medication Guide and no clinician has reviewed them yet. Offer them as general tips, never as treatment.',
@@ -55,6 +57,7 @@ export const KNOWLEDGE_PREFIXES = [
   'Web page: ',
   'Read on: ',
   'Heading: ',
+  'For: ',
   'Intro: ',
   '  * ',
   '  (after the list) ',
@@ -82,6 +85,9 @@ class Block {
   data(prefix: string, text: string): void {
     this.lines.push(`${prefix}${text}`);
     this.quotes.push(text);
+    // Each sentence on its own too, so the agent may quote one sentence of a passage word for word.
+    const sentences = text.split(/(?<=[.!?])\s+(?=[A-Z])/);
+    if (sentences.length > 1) this.quotes.push(...sentences);
   }
   passage(id: string, text: string): void {
     this.ids.push(id);
@@ -146,7 +152,27 @@ function guideSection(b: Block, g: MedGuide): void {
       b.passage(id, o.text);
     }
   }
-  if (!other.some((o) => o.kind === 'missed_doses')) b.add(S.noMissedDose);
+  // The guide's missed-dose passages that are not already above (some also tell the patient to call).
+  const missed = MISSED_DOSE[g.key as MedGuideKey];
+  const shown = new Set(other.map((o) => o.text));
+  const more = (missed?.passages ?? []).filter((p) => !shown.has(p.text));
+  if (more.length && missed) {
+    b.add();
+    b.add(S.missed);
+    b.data('Label version: ', missed.version);
+    b.data('Effective: ', missed.effective);
+    b.data('Read on: ', MISSED_DOSE_READ_ON);
+    let under = '';
+    more.forEach((p, i) => {
+      if (p.under !== under) {
+        under = p.under;
+        b.data('Heading: ', under);
+      }
+      if (p.form) b.data('For: ', p.form);
+      b.passage(more.length > 1 ? `guide.missed.${i + 1}` : 'guide.missed', p.text);
+    });
+  }
+  if (!more.length && !other.some((o) => o.kind === 'missed_doses')) b.add(S.noMissedDose);
 }
 
 /** The rows whose number is worked out by the app, not printed on the label: only the label's words are given. */

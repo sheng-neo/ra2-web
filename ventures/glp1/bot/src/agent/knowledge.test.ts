@@ -2,6 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { LABEL_FACTS, LABEL_FIELD_NAMES, LABELS, LABELS_READ_ON } from '../../../app/src/core/labelFacts';
 import { MED_GUIDE_LIST, MED_GUIDE_OTHER, MED_GUIDES, MED_GUIDES_READ_ON } from '../../../app/src/core/medGuide';
+import { MISSED_DOSE, MISSED_DOSE_READ_ON } from '../../../app/src/core/missedDose';
 import { copingCards } from '../../../app/src/web/content/coping';
 import { buildKnowledge, commonGuideItems, KNOWLEDGE_LINES, KNOWLEDGE_PREFIXES } from './knowledge';
 import { emptyProfile, US_BRANDS } from './state';
@@ -28,6 +29,11 @@ function appStrings(): Set<string> {
       out.add(o.under);
       out.add(o.text);
     }
+  }
+  out.add(MISSED_DOSE_READ_ON);
+  for (const e of Object.values(MISSED_DOSE)) {
+    for (const s of [e.version, e.effective]) out.add(s);
+    for (const p of e.passages) for (const s of [p.under, p.form, p.text]) if (s !== undefined) out.add(s);
   }
   for (const doc of Object.values(LABELS)) for (const s of [doc.title, doc.version, doc.effective, doc.url]) out.add(s);
   for (const name of Object.values(LABEL_FIELD_NAMES)) out.add(name);
@@ -103,8 +109,22 @@ describe('the knowledge block', () => {
     expect(knowledgeFor('Saxenda').text).toContain('[guide.other.missed_doses] If you miss your daily dose of SAXENDA, just take your next daily dose as usual on the following day.');
     expect(knowledgeFor('Wegovy').text).toContain('[guide.other.missed_doses] If you miss doses of WEGOVY for 2 or more consecutive weeks');
     expect(knowledgeFor('Saxenda').text).not.toContain(KNOWLEDGE_LINES.noMissedDose);
-    expect(knowledgeFor('Zepbound').text).toContain(KNOWLEDGE_LINES.noMissedDose);
-    expect(knowledgeFor('Zepbound').ids).not.toContain('guide.other.missed_doses');
+    // The guide's own missed-dose passage, from the label version it was read from.
+    const zep = knowledgeFor('Zepbound');
+    expect(zep.text).not.toContain(KNOWLEDGE_LINES.noMissedDose);
+    expect(zep.text).toContain(`${KNOWLEDGE_LINES.missed}\nLabel version: ${MISSED_DOSE.zepbound.version}\nEffective: ${MISSED_DOSE.zepbound.effective}\nRead on: ${MISSED_DOSE_READ_ON}\nHeading: How should I use ZEPBOUND?\n[guide.missed] If you miss a dose of ZEPBOUND, take the missed dose as soon as possible`);
+    expect(zep.ids).toContain('guide.missed');
+    // One sentence of it may be quoted on its own.
+    expect(zep.quotes).toContain('If more than 4 days have passed, skip the missed dose and take your next dose on the regularly scheduled day.');
+    // A passage already among the other instructions is not given twice; the guide that covers two forms says which is which.
+    expect(knowledgeFor('Saxenda').text).not.toContain(KNOWLEDGE_LINES.missed);
+    const wegovy = knowledgeFor('Wegovy').text;
+    expect(wegovy).toContain('For: WEGOVY Injection\n[guide.missed.1] If you miss a dose of WEGOVY and the next scheduled dose is more than 2 days away (48 hours)');
+    expect(wegovy).toContain('For: WEGOVY Tablets\n[guide.missed.2] If you miss a dose of WEGOVY, skip the missed dose');
+    // Every guide on file has its missed-dose words now, so the note about having none is not shown for any brand.
+    for (const brand of ['Wegovy', 'Ozempic', 'Rybelsus', 'Zepbound', 'Mounjaro', 'Saxenda', 'Foundayo']) expect(knowledgeFor(brand).text, brand).not.toContain(KNOWLEDGE_LINES.noMissedDose);
+    // That note never claims a document has nothing on it.
+    expect(KNOWLEDGE_LINES.noMissedDose).toContain('do not say the guide or the label has none');
   });
 
   it('holds the birth control passage for the brands whose guide has one', () => {
