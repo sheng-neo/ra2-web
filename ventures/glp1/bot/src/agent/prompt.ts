@@ -163,6 +163,9 @@ function recordLines(s: AgentState, nowMs: number, tz: string): string[] {
   if (older > 0) lines.push(`(${older} older ${older === 1 ? 'entry' : 'entries'} not listed)`);
   const open = s.records.questions.filter((q) => !q.asked);
   lines.push(open.length ? `Saved questions for the doctor, not yet answered: ${open.map((q) => `[${q.id}] "${q.text}"`).join(' ')}` : 'Saved questions for the doctor, not yet answered: none');
+  // The last answered ones, so a question the person has had answered is not offered again.
+  const answered = s.records.questions.filter((q) => q.asked).slice(-5);
+  if (answered.length) lines.push(`Questions already answered (do not offer to save them again): ${answered.map((q) => `"${q.text}"`).join(' ')}`);
   return lines;
 }
 

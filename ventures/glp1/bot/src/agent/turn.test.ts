@@ -134,6 +134,7 @@ describe('nothing is logged without an action', () => {
     expect(a.notices()).toEqual(['Nothing was removed: that entry was not found.']);
     expect(a.state.records.weights.map((w) => w.kg.toFixed(1)).sort()).toEqual(['91.2', '92.9']);
     expect(buildContext(a.state, a.now, TZ).stateBlock).toContain('Saved questions for the doctor, not yet answered: none');
+    expect(buildContext(a.state, a.now, TZ).stateBlock).toContain('Questions already answered (do not offer to save them again): "Is the 5 step next?"');
     const summary = doctorSummaryText(a.state, a.now, TZ);
     expect(summary).toContain('- logged in this chat since Wed, Oct 28: 0 doses, 2 weigh-ins, 0 symptoms (the lists below show the last 28 days)');
     expect(summary).toContain('Questions for the doctor (0)');

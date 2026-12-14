@@ -46,6 +46,8 @@ describe('the standing instructions', () => {
       'a dose change their prescriber planned waits in a memory note until they say they took the new dose.',
       'When you are unsure, set it.',
       'Setup is not an interview.',
+      'never promise to write or check in at a time',
+      'When they ask how to keep, download or send their records, or want everything, point to "Export"; never suggest a screenshot.',
       'Lead the conversation',
       'ask once, lightly, whether they are 18 or over',
       'say that this service is for adults, and stop',

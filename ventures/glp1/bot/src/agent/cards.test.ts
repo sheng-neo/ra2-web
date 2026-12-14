@@ -73,7 +73,7 @@ describe('the model only names a card; the page draws it', () => {
       [
         'Tue, Dec 1 to Mon, Dec 7',
         'Doses logged: 0 of 0 scheduled',
-        'Weight change: –',
+        'Weight change: one weigh-in this week (181.5 lb on Mon, Dec 7), so no change yet',
         'Days with a symptom logged: 1',
         'Since your first weigh-in (Mon, Nov 23): −4.5 lb',
         '',
@@ -85,6 +85,12 @@ describe('the model only names a card; the page draws it', () => {
     await fresh.say('190', answer({ reply: 'Saved.', actions: [{ type: 'log_weight', value: 190, unit: 'lb' }] }));
     expect(buildCard('week', fresh.state, fresh.now, TZ).text.endsWith(`\n\n${REUSED.weeklyNote}`)).toBe(true);
     expect(buildCard('week', fresh.state, fresh.now, TZ).text).not.toContain('Since your first weigh-in');
+    // Two weigh-ins in the week: the change, and the two readings it comes from.
+    fresh.now += 2 * DAY;
+    await fresh.say('189.2', answer({ reply: 'Saved.', actions: [{ type: 'log_weight', value: 189.2, unit: 'lb' }] }));
+    expect(buildCard('week', fresh.state, fresh.now, TZ).text).toContain('Weight change: −0.8 lb (from 190.0 lb on Mon, Dec 7 to 189.2 lb on Wed, Dec 9)');
+    // None: said in words.
+    expect(buildCard('week', fresh.state, fresh.now + 9 * DAY, TZ).text).toContain('Weight change: no weigh-in this week');
   });
 
   it('warning signs: the Medication Guide of the person\'s brand, word for word, with the source line', async () => {

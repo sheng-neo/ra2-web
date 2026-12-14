@@ -65,6 +65,21 @@ export function chartLinesSinceFirst(): string {
   return `${CHART_SINCE_FIRST} ${REUSED.chartLines.slice(cut + 2)}`;
 }
 const CHART_SINCE_FIRST = 'From the day before the first dose logged here to 7 days ahead. Only doses logged here are counted.';
+/** The week's weight change with the readings it comes from, or what the week holds when there is no change to give. */
+function weekWeightLine(s: AgentState, w: { fromDay: string; toDay: string }, nowMs: number, tz: string): string {
+  const unit = shownUnit(s.profile);
+  // The same days as the app's weekly numbers (a day starts at 4 AM).
+  const inWeek = s.records.weights
+    .filter((x) => x.occurredAt <= nowMs && dayKey(x.occurredAt, tz, 4) >= w.fromDay && dayKey(x.occurredAt, tz, 4) <= w.toDay)
+    .sort((a, b) => a.occurredAt - b.occurredAt);
+  const reading = (x: { kg: number; occurredAt: number }): string => `${fmtWeight(x.kg, unit, 'en')} on ${fmtDay(x.occurredAt, tz, 'en')}`;
+  if (!inWeek.length) return 'no weigh-in this week';
+  const first = inWeek[0];
+  const last = inWeek[inWeek.length - 1];
+  if (inWeek.length === 1) return `one weigh-in this week (${reading(first)}), so no change yet`;
+  return `${fmtWeightChange(first.kg, last.kg, unit, 'en')} (from ${reading(first)} to ${reading(last)})`;
+}
+
 const SINCE_FIRST_WEIGHT = (day: string): string => `Since your first weigh-in (${day})`;
 const SINCE_FIRST_NOTE = 'The change since your first weigh-in is your last weigh-in minus the first one you logged here.';
 
@@ -74,7 +89,7 @@ function weekCard(s: AgentState, nowMs: number, tz: string): CardItem {
   const lines = [
     REUSED.weeklyRange(fmtDayKey(w.fromDay, 'en'), fmtDayKey(w.toDay, 'en')),
     `${REUSED.weeklyDoses}${REUSED.colon}${w.dosesScheduled !== null ? REUSED.weeklyDosesOf(w.dosesLogged, w.dosesScheduled) : w.dosesLogged}`,
-    `${REUSED.weeklyWeight}${REUSED.colon}${w.firstWeightKg !== null && w.lastWeightKg !== null ? fmtWeightChange(w.firstWeightKg, w.lastWeightKg, unit, 'en') : REUSED.weeklyNone}`,
+    `${REUSED.weeklyWeight}${REUSED.colon}${weekWeightLine(s, w, nowMs, tz)}`,
     `${REUSED.weeklySymptomDays}${REUSED.colon}${w.symptomDays}`,
   ];
   // The week alone often holds one weigh-in, and then shows no change. The change since the very
