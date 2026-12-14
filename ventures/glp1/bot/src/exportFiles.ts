@@ -9,7 +9,7 @@
 import { alertTitle, showsAlert } from '../../app/src/core/alert';
 import { doseUnitLabel, regimenLabel } from '../../app/src/core/catalog';
 import { siteLabel } from '../../app/src/core/schedule';
-import { symptomLabel } from '../../app/src/core/symptoms';
+import { severityText, symptomLabel } from '../../app/src/core/symptoms';
 import { hitOf } from '../../app/src/core/triage';
 import type { Profile } from '../../app/src/core/types';
 import { zonedParts } from '../../app/src/core/tz';
@@ -60,7 +60,7 @@ export function buildCsv(profile: Profile, rec: Records): string {
     // The title of the alert card that was shown (detail cards are off, as in the launch build).
     const hit = hitOf(r);
     const note = hit && showsAlert(hit, false) ? c.alert(alertTitle(hit, profile.region, 'en', false) ?? String(r.triageId)) : '';
-    push(r, c.symptom, r.kind === 'other' ? String(r.note ?? '') : symptomLabel(r.kind, 'en'), r.grade, c.grade, note);
+    push(r, c.symptom, r.kind === 'other' ? String(r.note ?? '') : symptomLabel(r.kind, 'en'), r.gradeUnknown ? '' : r.grade, c.grade, r.gradeUnknown ? [severityText(r, 'en'), note].filter(Boolean).join('; ') : note);
   }
   for (const r of rec.questions) push(r, c.question, r.text, r.asked ? c.asked : c.notAsked, '');
   const [header, ...data] = rows;

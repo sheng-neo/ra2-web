@@ -254,7 +254,9 @@ export async function runUserTurn(state: AgentState, text: string, deps: TurnDep
 
   // 4. The actions. The page notes were part of this call and are done with.
   s.pageNotes = [];
-  const applied = applyActions(s, out.actions, { nowMs, tz });
+  const applied = applyActions(s, out.actions, { nowMs, tz, dropped: out.dropped.length });
+  // The person sees a notice for each part not saved; the model hears it too, so it can set right what it said.
+  for (const part of out.dropped) applied.state.pageNotes.push(`Part of your last reply's actions was NOT saved: ${part}. If you said it was saved, say plainly that it was not.`);
   s = applied.state;
   if (out.memoryNote && !applied.becameMinor) addMemory(s, out.memoryNote, nowMs);
 

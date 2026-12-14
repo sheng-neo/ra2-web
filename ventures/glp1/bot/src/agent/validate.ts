@@ -245,13 +245,15 @@ function cleanAction(raw: unknown, ctx: ValidateContext, dropped: string[]): Act
       const other = raw.kind === 'other';
       const text = typeof raw.text === 'string' ? raw.text.trim() : '';
       const known = typeof raw.kind === 'string' && (SYMPTOM_ORDER as string[]).includes(raw.kind);
-      if ((!known && !other) || (other && (!text || text.length > SYMPTOM_TEXT_MAX)) || (raw.grade !== 1 && raw.grade !== 2 && raw.grade !== 3)) {
+      // No grade (null or left out) is kept as "not known": better than losing the symptom.
+      const grade = raw.grade === undefined || raw.grade === null ? null : raw.grade;
+      if ((!known && !other) || (other && (!text || text.length > SYMPTOM_TEXT_MAX)) || (grade !== null && grade !== 1 && grade !== 2 && grade !== 3)) {
         dropped.push('a symptom: its kind or how bad it is could not be read');
         return null;
       }
       const at = entryTime(raw, ctx, 'a symptom', dropped);
       if (at === false) return null;
-      return { type: 'log_symptom', kind: other ? 'other' : (raw.kind as SymptomKind), grade: raw.grade, ...(other ? { text } : {}), ...(at !== undefined ? { atMs: at } : {}) };
+      return { type: 'log_symptom', kind: other ? 'other' : (raw.kind as SymptomKind), grade, ...(other ? { text } : {}), ...(at !== undefined ? { atMs: at } : {}) };
     }
     case 'save_question': {
       const text = typeof raw.text === 'string' ? raw.text.trim() : '';

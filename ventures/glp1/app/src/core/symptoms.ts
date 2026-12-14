@@ -127,3 +127,9 @@ const GRADE_EN = ['None', 'Mild', 'Moderate', 'Severe'];
 export function gradeLabel(grade: number, lang: Lang): string {
   return (lang === 'en' ? GRADE_EN : GRADE_ZH)[grade] ?? '';
 }
+
+/** How bad a logged symptom was, in a sentence ("moderate"), or that the person could not say. */
+export function severityText(r: { grade: number; gradeUnknown?: boolean }, lang: Lang): string {
+  if (r.gradeUnknown) return lang === 'en' ? 'severity not known' : '轻重不清楚';
+  return lang === 'en' ? gradeLabel(r.grade, lang).toLowerCase() : gradeLabel(r.grade, lang);
+}

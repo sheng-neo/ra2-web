@@ -139,6 +139,43 @@ describe('nothing is logged without an action', () => {
     expect(summary).toContain('Questions for the doctor (0)');
   });
 
+  it('a symptom whose severity the person cannot give is kept as "severity not known", and a failed correction removes nothing', async () => {
+    const a = await new Agent().setupZepbound();
+    await a.say('feel dizzy and sweaty', answer({ reply: 'Saved.', actions: [{ type: 'log_symptom', kind: 'dizziness', grade: 2 }, { type: 'log_symptom', kind: 'other', text: 'sweaty', grade: 2 }] }));
+    const [dizzy, sweaty] = a.state.records.symptoms.map((x) => x.id);
+    a.now += DAY;
+    // The model fails to log the corrected entries: the old ones stay, and both the person and the model are told.
+    await a.say("i can't say how bad it was, don't guess", answer({
+      reply: 'Done.',
+      actions: [{ type: 'remove_entry', id: dizzy }, { type: 'remove_entry', id: sweaty }, { type: 'log_symptom', kind: 'dizziness', grade: 'unknown' }, { type: 'log_symptom', kind: 'other', grade: null }],
+    }));
+    expect(a.state.records.symptoms.map((x) => x.id)).toEqual([dizzy, sweaty]);
+    expect(a.receipts()).toEqual([]);
+    expect(a.notices()).toEqual([
+      'Not saved: a symptom: its kind or how bad it is could not be read. Nothing was saved for that part.',
+      'Not saved: a symptom: its kind or how bad it is could not be read. Nothing was saved for that part.',
+      'Nothing was removed: the rest of this change was not saved, so the earlier entries are kept as before.',
+    ]);
+    const notes = a.state.pageNotes.join('\n');
+    expect(notes).toContain('The page did NOT remove symptom, dizziness, Mon, Dec 7, 10:00 AM; symptom, sweaty, Mon, Dec 7, 10:00 AM');
+    expect(notes).toContain("Part of your last reply's actions was NOT saved: a symptom");
+    // Done right: null (or no grade) is "not known", kept with the person's words, and raises no card of its own.
+    await a.say('ok try again', answer({
+      reply: 'Done.',
+      actions: [{ type: 'remove_entry', id: dizzy }, { type: 'remove_entry', id: sweaty }, { type: 'log_symptom', kind: 'dizziness', grade: null, at: '2026-12-07T10:00' }, { type: 'log_symptom', kind: 'other', text: 'sweaty', at: '2026-12-07T10:00' }],
+    }));
+    expect(a.receipts()).toEqual([
+      'Removed · symptom, dizziness, Mon, Dec 7, 10:00 AM',
+      'Removed · symptom, sweaty, Mon, Dec 7, 10:00 AM',
+      'Symptom · Dizziness, severity not known · Mon, Dec 7, 10:00 AM',
+      'Symptom · sweaty, severity not known · Mon, Dec 7, 10:00 AM',
+    ]);
+    expect(a.state.records.symptoms).toHaveLength(2);
+    expect(a.state.records.symptoms.every((x) => x.gradeUnknown === true && x.grade === 0 && !x.triageId)).toBe(true);
+    expect(buildContext(a.state, a.now, TZ).stateBlock).toContain('symptom dizziness, grade not known');
+    expect(doctorSummaryText(a.state, a.now, TZ)).toMatch(/Dizziness, severity not known/);
+  });
+
   it('other medicines and a symptom of no listed kind keep the person\'s words, and reach the summary', async () => {
     const a = await new Agent().setupZepbound();
     // The words that reach the rules are plain here: the point is what the actions save.

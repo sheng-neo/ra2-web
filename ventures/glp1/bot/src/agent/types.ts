@@ -51,7 +51,7 @@ export type Action =
   | { type: 'set_profile'; fields: ProfileFields }
   | { type: 'log_dose'; amountMg?: number; site?: Site | null; siteText?: string; atMs?: number }
   | { type: 'log_weight'; value: number; unit: AgentWeightUnit; atMs?: number }
-  | { type: 'log_symptom'; kind: SymptomKind | 'other'; grade: 1 | 2 | 3; text?: string; atMs?: number }
+  | { type: 'log_symptom'; kind: SymptomKind | 'other'; grade: 1 | 2 | 3 | null; text?: string; atMs?: number }
   | { type: 'save_question'; text: string }
   | { type: 'undo_last' }
   | { type: 'set_contact'; level: ContactLevel }

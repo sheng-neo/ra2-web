@@ -43,7 +43,10 @@ export interface WeightLog extends BaseRecord {
 
 export interface SymptomLog extends BaseRecord {
   kind: SymptomKind | 'other';
+  /** 0–3. With gradeUnknown it is 0 and means only that no severity was given. */
   grade: number;
+  /** The person could not say how bad it was (chat agent). */
+  gradeUnknown?: boolean;
   note?: string;
   triageId?: TriageId | null;
   triageLevel?: TriageLevel | null;

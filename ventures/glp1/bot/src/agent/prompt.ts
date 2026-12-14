@@ -8,7 +8,7 @@
 import { drugFormText } from '../../../app/src/core/catalog';
 import { labelFactsShown } from '../../../app/src/core/features';
 import { nextDueMs, scheduleText, siteLabel } from '../../../app/src/core/schedule';
-import { gradeLabel } from '../../../app/src/core/symptoms';
+import { severityText } from '../../../app/src/core/symptoms';
 import { DAY, dayDiff, dayKey, fmtDay, fmtTime, weekdayLabel, zonedParts } from '../../../app/src/core/tz';
 import { fmtWeight, fmtWeightChange } from '../../../app/src/core/units';
 import { weeklySummary, type WeeklySummary } from '../../../app/src/core/weekly';
@@ -154,7 +154,7 @@ function recordLines(s: AgentState, nowMs: number, tz: string): string[] {
   const rows: { atMs: number; text: string }[] = [];
   for (const d of s.records.doses) if (d.occurredAt >= from) rows.push({ atMs: d.occurredAt, text: `[${d.id}] dose ${fmtMg(d.amount)} ${d.unit}${d.site ? `, ${siteLabel(d.site, 'en').toLowerCase()}` : d.note ? `, ${d.note}` : ''}` });
   for (const w of s.records.weights) if (w.occurredAt >= from) rows.push({ atMs: w.occurredAt, text: `[${w.id}] weight ${fmtWeight(w.kg, unit, 'en')}` });
-  for (const x of s.records.symptoms) if (x.occurredAt >= from) rows.push({ atMs: x.occurredAt, text: `[${x.id}] symptom ${x.kind === 'other' ? `"${x.note ?? 'other'}"` : x.kind}, grade ${x.grade} (${gradeLabel(x.grade, 'en').toLowerCase()})` });
+  for (const x of s.records.symptoms) if (x.occurredAt >= from) rows.push({ atMs: x.occurredAt, text: `[${x.id}] symptom ${x.kind === 'other' ? `"${x.note ?? 'other'}"` : x.kind}, ${x.gradeUnknown ? 'grade not known' : `grade ${x.grade} (${severityText(x, 'en')})`}` });
   rows.sort((a, b) => a.atMs - b.atMs);
   const lines = [...totalLines(s, tz), 'Records of the last 14 days (oldest first, the person\'s local time, with the id of each entry):'];
   if (!rows.length) lines.push('- none');

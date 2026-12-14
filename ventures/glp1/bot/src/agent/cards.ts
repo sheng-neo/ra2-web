@@ -15,7 +15,7 @@ import { curveAvailable } from '../../../app/src/core/features';
 import { guideChoice, guideDated, guideOverdose, type GuideSection } from '../../../app/src/core/medGuide';
 import { exposureCurve } from '../../../app/src/core/pk';
 import { intervalHours, nextDueMs, scheduleText, siteLabel } from '../../../app/src/core/schedule';
-import { gradeLabel, symptomLabel } from '../../../app/src/core/symptoms';
+import { severityText, symptomLabel } from '../../../app/src/core/symptoms';
 import { DAY, dayDiff, dayKey, fmtDay, fmtDayKey, fmtTime, zonedParts } from '../../../app/src/core/tz';
 import { fmtWeight, fmtWeightChange } from '../../../app/src/core/units';
 import { en as APP } from '../../../app/src/web/i18n/en';
@@ -156,7 +156,7 @@ export function doctorSummaryText(s: AgentState, nowMs: number, tz: string): str
     const last = before.length ? before[before.length - 1] : null;
     const n = last ? dayDiff(dayKey(last.occurredAt, tz, 4), dayKey(x.occurredAt, tz, 4)) : null;
     const name = x.kind === 'other' ? (x.note ?? symptomLabel('other', 'en')) : symptomLabel(x.kind, 'en');
-    lines.push(`- ${when(x.occurredAt, tz)}: ${name}, ${gradeLabel(x.grade, 'en').toLowerCase()}${n !== null ? ` (${n === 0 ? 'the day of a dose' : `day ${n} after a dose`})` : ''}`);
+    lines.push(`- ${when(x.occurredAt, tz)}: ${name}, ${severityText(x, 'en')}${n !== null ? ` (${n === 0 ? 'the day of a dose' : `day ${n} after a dose`})` : ''}`);
   }
 
   // Next to the symptoms: what the person wrote when the card came up, in their words.

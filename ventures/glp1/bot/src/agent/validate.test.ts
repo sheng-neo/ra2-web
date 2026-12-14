@@ -63,7 +63,7 @@ describe('actions', () => {
     { type: 'log_symptom', kind: 'headache', grade: 1 },
     { type: 'log_symptom', kind: 'nausea', grade: 4 },
     { type: 'log_symptom', kind: 'nausea', grade: '2' },
-    { type: 'log_symptom', kind: 'nausea' },
+    { type: 'log_symptom', kind: 'nausea', grade: 'unknown' },
     { type: 'save_question', text: '   ' },
     { type: 'save_question' },
     { type: 'set_contact', level: 'never' },
@@ -81,6 +81,12 @@ describe('actions', () => {
     { type: 'set_profile', fields: { courseStatus: 'done' } },
     { type: 'set_profile', fields: { name: 'Sam' } },
   ];
+
+  it('keeps a symptom with no grade (null or left out) as one whose severity is not known', () => {
+    const out = ok({ reply: 'x', actions: [{ type: 'log_symptom', kind: 'nausea' }, { type: 'log_symptom', kind: 'dizziness', grade: null }] });
+    expect(out.actions).toEqual([{ type: 'log_symptom', kind: 'nausea', grade: null }, { type: 'log_symptom', kind: 'dizziness', grade: null }]);
+    expect(out.dropped).toEqual([]);
+  });
 
   it.each(MALFORMED.map((a) => [JSON.stringify(a), a]))('drops %s and says so', (_label, action) => {
     const out = ok({ reply: 'x', actions: [action] });

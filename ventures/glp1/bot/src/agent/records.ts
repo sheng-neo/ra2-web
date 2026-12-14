@@ -17,7 +17,7 @@ import { alertHits } from '../../../app/src/core/alert';
 import { brandNumbers, drugLabel, maxDoseLabelName } from '../../../app/src/core/catalog';
 import { doseCheckApplies } from '../../../app/src/core/features';
 import { scheduleText, siteLabel } from '../../../app/src/core/schedule';
-import { gradeLabel, symptomLabel } from '../../../app/src/core/symptoms';
+import { severityText, symptomLabel } from '../../../app/src/core/symptoms';
 import { storedHit, triageSymptom, type TriageHit } from '../../../app/src/core/triage';
 import type { BaseRecord, DoseEvent } from '../../../app/src/core/types';
 import { fmtDay, fmtDayKey, fmtTime, HOUR } from '../../../app/src/core/tz';
@@ -33,6 +33,8 @@ const UNDO_KEPT = 20;
 export interface ApplyContext {
   nowMs: number;
   tz: string;
+  /** How many parts of the reply's actions the checker could not read (they are not in `actions`). */
+  dropped?: number;
 }
 
 export interface Applied {
@@ -248,6 +250,9 @@ export function applyActions(state: AgentState, actions: Action[], ctx: ApplyCon
     return out;
   }
 
+  // A removal is part of a correction: it waits until everything else in the reply is saved,
+  // and does not happen when any of it was not, so an entry is never lost to a failed correction.
+  const removals = actions.filter((a): a is Extract<Action, { type: 'remove_entry' }> => a.type === 'remove_entry');
   for (const a of actions) {
     switch (a.type) {
       case 'set_profile':
@@ -270,14 +275,16 @@ export function applyActions(state: AgentState, actions: Action[], ctx: ApplyCon
         break;
       }
       case 'log_symptom': {
-        // A symptom of no listed kind keeps the person's words and raises no card of its own.
-        const hits = a.kind === 'other' ? [] : alertHits(triageSymptom(a.kind, a.grade, triageCtx(s.profile)), F.triageDetailCards);
-        const row = { ...base(s, ctx, a.atMs), kind: a.kind, grade: a.grade, ...(a.kind === 'other' ? { note: a.text } : {}), ...storedHit(hits[0] ?? null) };
+        // A symptom of no listed kind keeps the person's words and raises no card of its own; nor does
+        // one whose severity they could not give (the danger rules on their words still apply).
+        const hits = a.kind === 'other' || a.grade === null ? [] : alertHits(triageSymptom(a.kind, a.grade, triageCtx(s.profile)), F.triageDetailCards);
+        const graded = a.grade === null ? { grade: 0, gradeUnknown: true } : { grade: a.grade };
+        const row = { ...base(s, ctx, a.atMs), kind: a.kind, ...graded, ...(a.kind === 'other' ? { note: a.text } : {}), ...storedHit(hits[0] ?? null) };
         s.records.symptoms.push(row);
         remember(s, 'symptoms', row.id);
         out.severeHits.push(...hits);
         const name = a.kind === 'other' ? (a.text ?? symptomLabel('other', 'en')) : symptomLabel(a.kind, 'en');
-        out.saved.push(`Symptom · ${name}, ${gradeLabel(a.grade, 'en').toLowerCase()} · ${at(row.occurredAt, ctx.tz)}`);
+        out.saved.push(`Symptom · ${name}, ${severityText(row, 'en')} · ${at(row.occurredAt, ctx.tz)}`);
         break;
       }
       case 'save_question': {
@@ -293,18 +300,8 @@ export function applyActions(state: AgentState, actions: Action[], ctx: ApplyCon
         else out.notSaved.push('There was nothing to undo.');
         break;
       }
-      case 'remove_entry': {
-        const table = TABLES.find((t) => (s.records[t] as { id: string }[]).some((r) => r.id === a.id));
-        if (!table) {
-          out.notSaved.push('Nothing was removed: that entry was not found.');
-          break;
-        }
-        const what = describe(s, table, a.id, ctx.tz);
-        (s.records[table] as { id: string }[]).splice((s.records[table] as { id: string }[]).findIndex((r) => r.id === a.id), 1);
-        s.undo = s.undo.filter((u) => u.id !== a.id);
-        out.saved.push(`Removed · ${what}`);
+      case 'remove_entry':
         break;
-      }
       case 'question_answered': {
         const q = s.records.questions.find((x) => x.id === a.id);
         if (!q) out.notSaved.push('No question was marked as answered: that question was not found.');
@@ -323,7 +320,36 @@ export function applyActions(state: AgentState, actions: Action[], ctx: ApplyCon
         break;
     }
   }
+  if (removals.length && ((ctx.dropped ?? 0) > 0 || out.notSaved.length > 0)) {
+    const kept = removals.map((a) => whereIs(s, a.id)).filter((t): t is [RecordTable, string] => t !== null).map(([table, id]) => describe(s, table, id, ctx.tz));
+    if (kept.length) {
+      out.notSaved.push(`Nothing was removed: the rest of this change was not saved, so ${kept.length === 1 ? 'the earlier entry is' : 'the earlier entries are'} kept as before.`);
+      s.pageNotes.push(`The page did NOT remove ${kept.join('; ')}: another part of the same reply was not saved. If you told the person it was changed, say plainly that the earlier entry is still there.`);
+    }
+    return out;
+  }
+  const removed: string[] = [];
+  for (const a of removals) {
+    const found = whereIs(s, a.id);
+    if (!found) {
+      out.notSaved.push('Nothing was removed: that entry was not found.');
+      continue;
+    }
+    const [table] = found;
+    const what = describe(s, table, a.id, ctx.tz);
+    const rows = s.records[table] as { id: string }[];
+    rows.splice(rows.findIndex((r) => r.id === a.id), 1);
+    s.undo = s.undo.filter((u) => u.id !== a.id);
+    removed.push(`Removed · ${what}`);
+  }
+  // The receipt reads as a correction: what went, then what came in its place.
+  out.saved.unshift(...removed);
   return out;
+}
+
+function whereIs(s: AgentState, id: string): [RecordTable, string] | null {
+  const table = TABLES.find((t) => (s.records[t] as { id: string }[]).some((r) => r.id === id));
+  return table ? [table, id] : null;
 }
 
 /** Keeps a memory note. The same note is not kept twice; only the last 20 are kept. */
